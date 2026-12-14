@@ -1,0 +1,193 @@
+<!-- Local rules -->
+
+<!-- Modify it at your will. -->
+<!-- Copyright (C) 2015, Wazuh Inc. -->
+
+
+
+<!-- Local rules -->
+<!-- AD Identity Attack Detection Research -->
+<!-- Wazuh 4.14.8 -->
+
+<!-- ====================================================== -->
+<!-- 1. Default local SSH example rule                      -->
+<!-- ====================================================== -->
+
+<group name="local,syslog,sshd,">
+
+  <rule id="100001" level="5">
+    <if_sid>5716</if_sid>
+    <srcip>1.1.1.1</srcip>
+    <description>sshd: authentication failed from IP 1.1.1.1.</description>
+    <group>authentication_failed,pci_dss_10.2.4,pci_dss_10.2.5,</group>
+  </rule>
+
+</group>
+
+
+<!-- ====================================================== -->
+<!-- 2. Active Directory Identity Attack Detection          -->
+<!-- ====================================================== -->
+
+<group name="windows,ad_identity_attack,">
+
+  <!-- 100510: AS-REP Roasting -->
+  <rule id="100510" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4768$</field>
+    <field name="win.eventdata.status">^0x0$</field>
+    <field name="win.eventdata.preAuthType">^0$</field>
+    <description>Possible AS-REP Roasting: Kerberos TGT issued without pre-authentication for $(win.eventdata.targetUserName)</description>
+    <mitre>
+      <id>T1558.004</id>
+    </mitre>
+    <group>authentication_success,ad_identity_attack,</group>
+  </rule>
+
+
+  <!-- 100511: Kerberoasting -->
+  <rule id="100511" level="10">
+    <if_sid>60103,60106</if_sid>
+    <field name="win.system.eventID">^4769$</field>
+    <field name="win.eventdata.ticketEncryptionType">^0x17$</field>
+    <description>Possible Kerberoasting: RC4 service ticket requested for $(win.eventdata.serviceName) by $(win.eventdata.targetUserName)</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+    <group>authentication_success,ad_identity_attack,</group>
+  </rule>
+
+
+  <!-- 100512: Repeated RC4 service-ticket requests -->
+  <rule id="100512" level="12" frequency="3" timeframe="60">
+    <if_matched_sid>100511</if_matched_sid>
+    <description>Multiple RC4 service ticket requests in a short window - possible Kerberoasting activity</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+    <group>ad_identity_attack,</group>
+  </rule>
+
+
+  <!-- 100513: Failed logon -->
+  <rule id="100513" level="5">
+    <if_sid>60122</if_sid>
+    <field name="win.system.eventID">^4625$</field>
+    <description>AD Telemetry: User Authentication Failed</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+
+  <!-- 100514: Possible DCSync -->
+  <rule id="100514" level="13">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4662$</field>
+    <field name="win.eventdata.properties" type="pcre2">(?i)(1131f6aa-9c07-11d1-f79f-00c04fc2dcd2|1131f6ad-9c07-11d1-f79f-00c04fc2dcd2)</field>
+    <description>Possible DCSync: directory replication rights used by $(win.eventdata.subjectUserName)</description>
+    <mitre>
+      <id>T1003.006</id>
+    </mitre>
+    <group>ad_identity_attack,</group>
+  </rule>
+
+
+  <!-- 100515: Possible password spraying -->
+  <rule id="100515" level="11" frequency="8" timeframe="120">
+    <if_matched_sid>100513</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <description>Possible password spraying: multiple distinct account failures from same IP within 2 minutes</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failed,ad_identity_attack,</group>
+  </rule>
+
+</group>
+
+
+<!-- ====================================================== -->
+<!-- 3. CVE-Based Active Directory Attack Detection         -->
+<!-- ====================================================== -->
+
+<group name="windows,ad_identity_attack,cve_extension,">
+
+  <!-- 100520: Zerologon-related Netlogon event -->
+  <rule id="100520" level="12">
+    <field name="win.system.eventID">^5829$</field>
+    <field name="win.system.providerName" type="pcre2">(?i)NETLOGON</field>
+    <description>Possible Zerologon-related activity: Netlogon allowed a vulnerable secure-channel connection</description>
+    <mitre>
+      <id>T1210</id>
+    </mitre>
+    <group>ad_identity_attack,zerologon,</group>
+  </rule>
+
+
+  <!-- 100521: Suspicious Print Spooler child process -->
+  <rule id="100521" level="14">
+    <if_sid>61603</if_sid>
+    <field name="win.system.eventID">^1$</field>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)spoolsv\.exe$</field>
+    <description>Suspicious process creation by Print Spooler - investigate possible PrintNightmare activity</description>
+    <mitre>
+      <id>T1068</id>
+    </mitre>
+    <group>ad_identity_attack,print_spooler,</group>
+  </rule>
+
+
+  <!-- 100522: Domain Controller computer account modification -->
+  <rule id="100522" level="5">
+    <if_sid>60121</if_sid>
+    <field name="win.system.eventID">^4742$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^DC01\$$</field>
+    <description>Domain Controller computer account modified: $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName)</description>
+    <group>ad_identity_attack,computer_account_change,</group>
+  </rule>
+
+
+  <!-- 100523: Possible noPac account rename -->
+  <rule id="100523" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID">^4781$</field>
+    <field name="win.eventdata.newTargetUserName" type="pcre2">^[^$]+$</field>
+    <description>Possible noPac precondition: account renamed to a name without a trailing dollar</description>
+    <mitre>
+      <id>T1078</id>
+    </mitre>
+    <group>ad_identity_attack,nopac,</group>
+  </rule>
+
+
+  <!-- 100524: Computer account creation -->
+  <rule id="100524" level="5">
+    <if_sid>60121</if_sid>
+    <field name="win.system.eventID">^4741$</field>
+    <description>Computer account created in Active Directory - review as possible noPac-related supporting telemetry</description>
+    <group>ad_identity_attack,computer_account_creation,</group>
+  </rule>
+
+
+  <!-- 100525: PetitPotam-related named-pipe connection -->
+  <rule id="100525" level="10">
+    <field name="win.system.eventID">^18$</field>
+    <field name="win.eventdata.pipeName" type="pcre2">(?i)\\(lsarpc|efsrpc)$</field>
+    <description>Possible PetitPotam-related activity: connection to LSARPC or EFSRPC named pipe</description>
+    <mitre>
+      <id>T1187</id>
+    </mitre>
+    <group>ad_identity_attack,petitpotam,named_pipe,</group>
+  </rule>
+
+  <rule id="100526" level="8">
+	  <if_sid>60103</if_sid>
+  <field name="win.system.eventID">^5145$</field>
+  <field name="win.eventdata.shareName" type="pcre2">(?i)\\IPC\$</field>
+  <field name="win.eventdata.relativeTargetName" type="pcre2">(?i)^(samr|lsarpc|efsrpc|netlogon|drsuapi|svcctl|winreg|spoolss|atsvc)$</field>
+  <description>Remote RPC named pipe access: \\$(win.eventdata.relativeTargetName) from $(win.eventdata.ipAddress) by $(win.eventdata.subjectUserName)</description>
+  <mitre><id>T1021.002</id></mitre>
+  <group>ad_identity_attack,named_pipe,</group>
+</rule>
+</group>
+

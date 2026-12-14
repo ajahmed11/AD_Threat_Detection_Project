@@ -1,0 +1,16 @@
+[Unit]
+Description=AD ML anomaly detector (adserve - BiLSTM)
+After=wazuh-manager.service
+
+[Service]
+User=root
+WorkingDirectory=/opt/adserve
+Environment=PYTHONPATH=/opt/adserve/pylibs:/opt/adserve
+Environment=ADSERVE_THREADS=2
+Environment=ADSERVE_MODEL_SHA256=dfbb5f5eb0103ebde8cc8707ae581f1926bdf4349fa488e114e7cc2db6d31c6f
+ExecStart=/usr/bin/python3 -m adserve.service --bundle-dir /opt/adserve/serve_bundle_bilstm --follow /var/ossec/logs/archives/archives.json --out /var/ossec/logs/ml/anomalies_bilstm.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

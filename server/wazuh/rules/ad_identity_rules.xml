@@ -1,0 +1,31 @@
+<group name="local,windows,ad_identity,">
+
+  <!-- Kerberos TGT request telemetry -->
+  <rule id="100100" level="3">
+    <field name="win.system.eventID">^4768$</field>
+    <description>AD telemetry: Kerberos TGT request observed</description>
+    <group>ad_identity,kerberos,</group>
+  </rule>
+
+  <!-- Kerberos service-ticket request telemetry -->
+  <rule id="100101" level="3">
+    <field name="win.system.eventID">^4769$</field>
+    <description>AD telemetry: Kerberos service-ticket request observed</description>
+    <group>ad_identity,kerberos,</group>
+  </rule>
+
+  <!-- Failed logon telemetry -->
+  <rule id="100102" level="3">
+    <field name="win.system.eventID">^4625$</field>
+    <description>AD telemetry: Windows logon failure observed</description>
+    <group>ad_identity,authentication_failed,</group>
+  </rule>
+
+  <!-- Directory-service access telemetry -->
+  <rule id="100103" level="3">
+    <field name="win.system.eventID">^4662$</field>
+    <description>AD telemetry: Directory-service access event observed</description>
+    <group>ad_identity,directory_service,</group>
+  </rule>
+
+</group>

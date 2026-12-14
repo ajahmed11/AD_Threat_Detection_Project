@@ -1,0 +1,16 @@
+[Unit]
+Description=AD ML anomaly detector (adserve - LogBERT)
+After=wazuh-manager.service
+
+[Service]
+User=root
+WorkingDirectory=/opt/adserve
+Environment=PYTHONPATH=/opt/adserve/pylibs:/opt/adserve
+Environment=ADSERVE_THREADS=2
+Environment=ADSERVE_MODEL_SHA256=d127f527f2e5608c6983b959f47a5fd05633c1bc2a269c07069cf713c83af2f8
+ExecStart=/usr/bin/python3 -m adserve.service --bundle-dir /opt/adserve/serve_bundle_logbert --follow /var/ossec/logs/archives/archives.json --out /var/ossec/logs/ml/anomalies_logbert.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

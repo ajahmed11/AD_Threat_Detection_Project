@@ -1,0 +1,4 @@
+{"ml_detector":"adserve","ml_model":"lstm","ml_host":"DC01","ml_score":12.3,"ml_threshold":11.06,"ml_top_key":"selftest","ml_user":"test","ml_latency_ms":1.5}
+{"ml_detector":"adserve","ml_model":"lstm","ml_host":"DC01","ml_score":12.4,"ml_threshold":11.06,"ml_top_key":"selftest2","ml_user":"test","ml_latency_ms":1.5}
+{"ml_detector":"adserve","ml_model":"lstm","ml_host":"DC01","ml_score":12.5,"ml_threshold":11.06,"ml_top_key":"selftest3","ml_user":"test","ml_latency_ms":1.5}
+{"ml_detector":"adserve","ml_model":"lstm","ml_host":"DC01","ml_score":12.5,"ml_threshold":11.06,"ml_top_key":"selftest4","ml_user":"test","ml_latency_ms":1.5}
