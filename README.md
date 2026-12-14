@@ -2,7 +2,7 @@
 
 # AD Threat Detection Lab
 
-**A Comparative Multi-Source Framework for Active Directory Threat Detection and Response**
+**Multi-Source Framework for Active Directory Threat Detection and Response**
 
 Custom rule-based SIEM · Network packet inspection · Deep learning (LSTM / BiLSTM / LogBERT)  
 scored against the same labelled attack traffic, then fused into one automated containment pipeline.
