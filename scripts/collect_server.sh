@@ -40,7 +40,7 @@ cp "${ROOT}"/etc/systemd/system/adserve*.service "$OUT/system/" 2>/dev/null
 
 # --- logs: compress everything ---
 gz() {  # gz <file> <path under logs/>
-  [ -f "$1" ] || return 0
+  [ -s "$1" ] || return 0      # an empty source must not overwrite a good copy
   local dst="$OUT/logs/$2"; mkdir -p "$(dirname "$dst")"
   case "$1" in *.gz) cp "$1" "$dst" ;; *) gzip -c "$1" > "$dst.gz" ;; esac
 }
