@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 AJ
+Copyright (c) 2026 AJAJ AHMED
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -21,6 +21,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ---
-This license covers code authored by AJ in src/, scripts/, rules/, adpipe/
+This license covers code authored by AJAJ AHMED in src/, scripts/, rules/, adpipe/
 and admodel/. Third-party tooling under attack_tooling/ retains its own
 original licenses/authorship — see attack_tooling/ATTRIBUTION.md.
