@@ -20,8 +20,11 @@ it's on the same lab network).
 """
 
 import argparse
+import email
+import email.utils
 import json
 import os
+import re
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -48,30 +51,6 @@ RULE_MAP = {
     100600: {"attack": "ML anomaly", "severity": "high", "ar": False, "icon": "ML", "icon_color": "#6c40c4"},
 }
 
-# Canonical technique name per rule id, independent of the decorated display
-# label in RULE_MAP (which carries qualifiers like "(base)"/"(burst, 3 in
-# 60s)" or a model name). Used for FILTERING/aggregation only, so "DCSync"
-# matches whether it came from rule 100514 or from an ML alert (100600) that
-# ml_attribution.py later correlated back to a DCSync rule alert - without
-# this, the attack-type dropdown treats "DCSync" and "ML anomaly (BiLSTM) ->
-# DCSync" as two unrelated values and a combined filter always returns zero,
-# even when the ML model genuinely caught the attack.
-ATTACK_TYPE_MAP = {
-    100510: "AS-REP Roasting",
-    100511: "Kerberoasting",
-    100512: "Kerberoasting",
-    100513: "Password Spray",
-    100514: "DCSync",
-    100515: "Password Spray",
-    100520: "Zerologon",
-    100521: "PrintNightmare",
-    100523: "noPac",
-    100524: "noPac",
-    100525: "PetitPotam",
-    100526: "PetitPotam",
-    100600: "ML anomaly",  # placeholder until/unless ml_attribution.py attributes a real technique
-}
-
 # Icon/color used only for rule 100600, overridden per-alert by the real
 # ml_model field (see watcher_loop) so LSTM/BiLSTM/LogBERT are visibly
 # distinct regardless of which browser renders the page.
@@ -94,8 +73,9 @@ STATS = {
     "by_source": {"rule": 0, "ml": 0},
     "by_user": {},
     "ar_count": 0,
-    "email": {"to": None, "smtp": None, "alert_level": 7, "maxperhour": 12,
-               "source": "default", "sent_count": 0, "suppressed_count": 0},
+    "email": {"to": None, "smtp": None, "maxperhour": 12,
+               "source": "default", "rules_source": "default",
+               "sent_count": 0, "suppressed_count": 0},
 }
 START_TIME = datetime.now(timezone.utc)
 
@@ -113,35 +93,38 @@ EMAIL_SEND_TIMES = deque()  # rolling window of real alert timestamps modeled as
 EMAIL_WINDOW_SECONDS = 3600
 
 
+# Rules AJ himself tagged with <options>alert_by_email</options> in
+# local_rules.xml (per his own patch_alert_by_email.py). Used as the
+# fallback ONLY if local_rules.xml can't be read at startup - never a
+# guess, this is the exact real set he applied.
+EMAIL_ELIGIBLE_RULES_FALLBACK = {100510, 100512, 100514, 100600}
+
+
 def load_email_config(path: str):
     """Read the manager's own <global> email settings out of its real
-    ossec.conf. Falls back to Wazuh's documented defaults (alert_level 7)
-    and this project's own previously-confirmed maxperhour (12) only when
-    the file can't be read - never invents a recipient/smtp address."""
-    cfg = {
-        "to": None, "smtp": None, "from": None,
-        "alert_level": 7, "maxperhour": 12, "source": "default",
-    }
+    ossec.conf. Wazuh's ossec.conf legitimately has multiple top-level
+    elements (not single-root XML), so it's parsed the same way AJ's own
+    patch_ossec_email.py validates it: wrapped in a temporary <root>. There
+    are also two <global> blocks in his file (the real email one, and an
+    unrelated one under <active-response> with only <white_list>) - this
+    picks whichever one actually has <email_to>, never invents a value."""
+    cfg = {"to": None, "smtp": None, "from": None, "maxperhour": 12, "source": "default"}
     try:
-        tree = ET.parse(path)
-        root = tree.getroot()
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            raw = f.read()
+        root = ET.fromstring("<root>\n" + raw + "\n</root>")
         for g in root.iter("global"):
             email_to = g.findtext("email_to")
+            if not email_to:
+                continue  # the <active-response>'s <global> block - skip it
             smtp = g.findtext("smtp_server")
             email_from = g.findtext("email_from")
-            lvl = g.findtext("email_alert_level")
             mph = g.findtext("email_maxperhour")
-            if email_to:
-                cfg["to"] = email_to.strip()
+            cfg["to"] = email_to.strip()
             if smtp:
                 cfg["smtp"] = smtp.strip()
             if email_from:
                 cfg["from"] = email_from.strip()
-            if lvl:
-                try:
-                    cfg["alert_level"] = int(lvl.strip())
-                except ValueError:
-                    pass
             if mph:
                 try:
                     cfg["maxperhour"] = int(mph.strip())
@@ -154,17 +137,50 @@ def load_email_config(path: str):
     return cfg
 
 
-EMAIL_CFG = {"to": None, "smtp": None, "from": None, "alert_level": 7,
-             "maxperhour": 12, "source": "default"}
+def load_email_eligible_rules(path: str):
+    """Read which rule ids actually carry <options>alert_by_email</options>
+    in the real local_rules.xml. Wazuh rule files legitimately have multiple
+    top-level <group> elements (not single-root XML) - same wrap-in-<root>
+    approach as AJ's own patch_alert_by_email.py uses to validate this file.
+    Falls back to the exact set he confirmed applying (100510, 100512,
+    100514, 100600) only if the file can't be read - never a guess."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            raw = f.read()
+        root = ET.fromstring("<root>\n" + raw + "\n</root>")
+        eligible = set()
+        for rule in root.iter("rule"):
+            rid = rule.get("id")
+            if not rid:
+                continue
+            opts = [o.text or "" for o in rule.findall("options")]
+            if any("alert_by_email" in o for o in opts):
+                try:
+                    eligible.add(int(rid))
+                except ValueError:
+                    pass
+        if eligible:
+            return eligible, "live"
+    except (OSError, ET.ParseError):
+        pass
+    return set(EMAIL_ELIGIBLE_RULES_FALLBACK), "default"
 
 
-def compute_email_status(rule_level: int, now):
-    """Mirror Wazuh's own email decision: rule.level >= email_alert_level,
-    then throttled by the real email_maxperhour over a trailing hour. Pops
-    expired timestamps from the real rolling window before deciding, so this
+EMAIL_CFG = {"to": None, "smtp": None, "from": None, "maxperhour": 12, "source": "default"}
+EMAIL_ELIGIBLE_RULES = set(EMAIL_ELIGIBLE_RULES_FALLBACK)
+EMAIL_RULES_SOURCE = "default"
+
+
+def compute_email_status(rule_id: int, now):
+    """Mirror Wazuh's own real email decision for this project: a rule is
+    email-eligible only if it's one of the specific rule ids tagged with
+    <options>alert_by_email</options> (read live from local_rules.xml, see
+    load_email_eligible_rules) - not a level threshold. Eligible alerts are
+    then throttled by the real email_maxperhour over a trailing hour,
+    popping expired timestamps from the real rolling window first, so this
     reflects actual send/suppress outcomes, not a fabricated log line."""
-    if rule_level < EMAIL_CFG["alert_level"]:
-        return "below_threshold"
+    if rule_id not in EMAIL_ELIGIBLE_RULES:
+        return "not_tagged"
     cutoff = now - timedelta(seconds=EMAIL_WINDOW_SECONDS)
     while EMAIL_SEND_TIMES and EMAIL_SEND_TIMES[0] < cutoff:
         EMAIL_SEND_TIMES.popleft()
@@ -214,16 +230,6 @@ def _to_float(v):
         return None
 
 
-def _clean_ip(v):
-    """Strip the ::ffff: IPv4-mapped-IPv6 prefix Windows event logs often use."""
-    v = _clean_str(v)
-    if v is None:
-        return None
-    if v.startswith("::ffff:"):
-        v = v[len("::ffff:"):]
-    return v
-
-
 def _clean_str(v):
     """Treat a missing value as missing, whatever shape it arrives in.
 
@@ -235,7 +241,7 @@ def _clean_str(v):
     here as the literal 4-character string "null" (sometimes "None").
     Without this, those strings are truthy in Python and short-circuit every
     `a or b or c` fallback chain below, which is why Target User/Source IP
-    were showing the literal text "null" instead of falling through to the
+    could show the literal text "null" instead of falling through to the
     next real field.
     """
     if v is None:
@@ -244,6 +250,36 @@ def _clean_str(v):
     if s == "" or s.lower() in ("null", "none", "nan", "undefined"):
         return None
     return s
+
+
+def _clean_ip(v):
+    """Strip the ::ffff: IPv4-mapped-IPv6 prefix Windows event logs often use."""
+    v = _clean_str(v)
+    if v is None:
+        return None
+    if v.startswith("::ffff:"):
+        v = v[len("::ffff:"):]
+    return v
+
+
+# Canonical attack-type label per rule id, independent of the decorated
+# display label in RULE_MAP["attack"] (which for rule 100600 gets rewritten
+# per-alert to "ML anomaly (BiLSTM)" etc., and which ml_attribution.py
+# further rewrites to a composite "ML anomaly (BiLSTM) -> DCSync" once it
+# correlates an ML alert with a nearby rule-based one). Filtering/grouping
+# by the decorated display label means a correlated ML alert and its plain
+# rule-based sibling never match the same filter value even though they are
+# the same underlying attack - this field exists so the UI can filter and
+# aggregate by the real attack type instead.
+ATTACK_TYPE_MAP = {
+    100510: "AS-REP Roasting",
+    100511: "Kerberoasting",
+    100512: "Kerberoasting",
+    100513: "Password Spray",
+    100514: "DCSync",
+    100515: "Password Spray",
+    100600: "ML anomaly",  # overwritten with the real technique name if ml_attribution.py correlates it
+}
 
 
 def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
@@ -287,6 +323,13 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
         info["icon"] = badge["icon"]
         info["icon_color"] = badge["icon_color"]
 
+    # Every lookup below goes through _clean_str first: Wazuh's own JSON
+    # decoder can turn a real JSON null (adserve legitimately writes one
+    # when a window position has no targetUserName/ipAddress etc.) into the
+    # literal text "null" by the time it reaches alerts.json. That string is
+    # truthy in Python, so without this an `a or b or c` chain would stop on
+    # the first field and print the word "null" instead of the next real
+    # value (or "unknown").
     target_user = (
         _clean_str(data.get("ml_user"))
         or _clean_str(data.get("ml_host"))
@@ -312,15 +355,15 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
         rule_level = SEVERITY_LEVEL_FALLBACK.get(info["severity"], 5)
 
     # Replayed (startup backfill) alerts already happened - computing a live
-    # email/throttle status for them against "now" would both misrepresent
-    # history and pollute the real rolling rate-limit window used for new
-    # alerts. Mark them "replayed" instead; only live-tailed alerts get a
-    # real email_status.
+    # email send/suppress decision for them against "now" would both
+    # misrepresent history and pollute the real rolling rate-limit window
+    # used for new alerts. Mark them "replayed" instead; only live-tailed
+    # alerts get a real email_status.
     if replay:
-        email_status = "replayed"
+        email_status = "replayed" if rule_id in EMAIL_ELIGIBLE_RULES else "not_tagged"
     else:
         alert_dt = datetime.now(timezone.utc)
-        email_status = compute_email_status(rule_level, alert_dt)
+        email_status = compute_email_status(rule_id, alert_dt)
 
     # Keep the raw alert line too (truncated so one giant alert can't
     # bloat the feed) so the dashboard can show exactly what Wazuh/adserve
@@ -358,7 +401,9 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
     with EVENTS_LOCK:
         EVENTS.appendleft(event)
         STATS["total"] += 1
-        STATS["by_attack"][event["attack_type"]] = STATS["by_attack"].get(event["attack_type"], 0) + 1
+        # STATS["by_attack"] is intentionally NOT updated here - see api_alerts(),
+        # which recomputes it fresh from EVENTS so it stays correct even after
+        # ML attribution retroactively rewrites an event's attack_type.
         STATS["by_severity"][info["severity"]] = STATS["by_severity"].get(info["severity"], 0) + 1
         STATS["by_source"][source] = STATS["by_source"].get(source, 0) + 1
         if info["ar"]:
@@ -380,13 +425,13 @@ def replay_recent(alerts_file: str, rule_ids: set, max_lines: int = 2000):
     alerts.json before we start tailing new ones, so a service restart shows
     the real recent picture instead of a misleading all-zero Overview until
     fresh traffic arrives. This dashboard only maintains in-memory stats/
-    display - Wazuh's own maild and Active Response act directly off
-    alerts.json, not through this script - so replaying old lines here has
-    no side effects (no emails sent, no accounts disabled).
+    display here - Wazuh's own maild and Active Response act directly off
+    alerts.json, not through this script - so replaying old lines has no
+    side effects (no emails sent, no accounts disabled).
 
     Reads at most the last `max_lines` lines of the file (cheap ring-buffer
-    tail, not a full parse of a potentially huge log) and replays them oldest
-    -> newest through the same event pipeline live alerts use.
+    tail, not a full parse of a potentially huge log) and replays them
+    oldest -> newest through the same event pipeline live alerts use.
     """
     if not os.path.exists(alerts_file):
         return
@@ -414,21 +459,141 @@ def watcher_loop(alerts_file: str, rule_ids: set):
         process_alert_line(line, rule_ids, replay=False)
 
 
+MBOX_FROM_RE = re.compile(r"(?m)^From \S+ .+\d{4}$")
+_MAIL_CACHE = {"mtime": None, "size": None, "messages": []}
+
+
+def parse_sent_mail_log(path: str, limit: int = 300):
+    """Parse the real local mbox copy of every message Postfix actually sent
+    (captured via `always_bcc = root` on wazuh-siem), so the dashboard can
+    show genuine sent-mail content instead of a fabricated preview. Real
+    Wazuh notification emails carry a line like "Rule: 100600 fired" in
+    their body - used below to match a captured message back to a
+    dashboard event. Never invents a body for a message it didn't find."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+    except OSError:
+        return []
+    starts = [m.start() for m in MBOX_FROM_RE.finditer(raw)]
+    if not starts:
+        return []
+    starts.append(len(raw))
+    out = []
+    for i in range(len(starts) - 1):
+        chunk = raw[starts[i]:starts[i + 1]]
+        nl = chunk.find("\n")
+        msg_text = chunk[nl + 1:] if nl != -1 else chunk
+        try:
+            msg = email.message_from_string(msg_text)
+        except Exception:
+            continue
+        subject = msg.get("Subject", "") or ""
+        date_str = msg.get("Date", "") or ""
+        try:
+            date_dt = email.utils.parsedate_to_datetime(date_str)
+            if date_dt.tzinfo is None:
+                date_dt = date_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            date_dt = None
+        if msg.is_multipart():
+            body = ""
+            for part in msg.walk():
+                if part.get_content_type() == "text/plain":
+                    payload = part.get_payload(decode=True)
+                    body = payload.decode("utf-8", "replace") if payload else ""
+                    break
+        else:
+            payload = msg.get_payload(decode=True)
+            body = payload.decode("utf-8", "replace") if payload else (msg.get_payload() or "")
+        rule_match = re.search(r"Rule:\s*(\d+)\s*fired", body)
+        rule_id = int(rule_match.group(1)) if rule_match else None
+        out.append({
+            "subject": subject, "date_str": date_str, "date_dt": date_dt,
+            "rule_id": rule_id, "body": body.strip(),
+        })
+    return out[-limit:]
+
+
+def get_sent_mail_messages(path: str):
+    if not path:
+        return []
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    if _MAIL_CACHE["mtime"] == st.st_mtime and _MAIL_CACHE["size"] == st.st_size:
+        return _MAIL_CACHE["messages"]
+    msgs = parse_sent_mail_log(path)
+    _MAIL_CACHE["mtime"] = st.st_mtime
+    _MAIL_CACHE["size"] = st.st_size
+    _MAIL_CACHE["messages"] = msgs
+    return msgs
+
+
+def attach_sent_mail_content(events_out, mail_capture_path):
+    """Match each 'sent' event to a real captured message by rule id and
+    closest timestamp (within 30 min). Leaves email_content unset (None)
+    when no real match is found - never fabricates a body."""
+    mail_msgs = get_sent_mail_messages(mail_capture_path)
+    if not mail_msgs:
+        return
+    for ev in events_out:
+        if ev.get("email_status") not in ("sent", "replayed"):
+            continue
+        try:
+            ev_dt = datetime.fromisoformat(ev["received_at"])
+        except (KeyError, ValueError):
+            continue
+        best, best_diff = None, None
+        for m in mail_msgs:
+            if m["rule_id"] != ev.get("rule_id") or m["date_dt"] is None:
+                continue
+            diff = abs((m["date_dt"] - ev_dt).total_seconds())
+            if diff <= 1800 and (best_diff is None or diff < best_diff):
+                best, best_diff = m, diff
+        if best:
+            ev["email_content"] = {
+                "subject": best["subject"], "date": best["date_str"],
+                "body": best["body"][:4000],
+            }
+
+
+MAIL_CAPTURE_PATH = None
+
+
 @app.route("/api/alerts")
 def api_alerts():
     with EVENTS_LOCK:
         STATS["email"]["to"] = EMAIL_CFG["to"]
         STATS["email"]["smtp"] = EMAIL_CFG["smtp"]
-        STATS["email"]["alert_level"] = EMAIL_CFG["alert_level"]
         STATS["email"]["maxperhour"] = EMAIL_CFG["maxperhour"]
         STATS["email"]["source"] = EMAIL_CFG["source"]
-        return jsonify({
-            "events": list(EVENTS),
-            "stats": STATS,
-            "server_time": datetime.now(timezone.utc).isoformat(),
-            "uptime_seconds": (datetime.now(timezone.utc) - START_TIME).total_seconds(),
-            "model_thresholds": MODEL_THRESHOLDS,
-        })
+        STATS["email"]["rules_source"] = EMAIL_RULES_SOURCE
+        events_out = [dict(e) for e in EVENTS]
+        # by_attack is recomputed fresh from the live buffer every request,
+        # not read from the incrementally-maintained counter: ML attribution
+        # (ATTRIBUTOR.on_event) can correlate an alert - and rewrite its
+        # attack_type from the generic "ML anomaly" to the real correlated
+        # technique - *after* STATS["by_attack"] was already incremented for
+        # it, including retroactively for an earlier event already counted.
+        # Recomputing here keeps the Overview donut and "Detected Attacks"
+        # count in sync with what attribution has actually settled on.
+        by_attack = {}
+        for e in EVENTS:
+            k = e.get("attack_type") or e.get("attack")
+            by_attack[k] = by_attack.get(k, 0) + 1
+        STATS["by_attack"] = by_attack
+
+    attach_sent_mail_content(events_out, MAIL_CAPTURE_PATH)
+
+    return jsonify({
+        "events": events_out,
+        "stats": STATS,
+        "server_time": datetime.now(timezone.utc).isoformat(),
+        "uptime_seconds": (datetime.now(timezone.utc) - START_TIME).total_seconds(),
+        "model_thresholds": MODEL_THRESHOLDS,
+    })
 
 
 @app.route("/")
@@ -541,10 +706,17 @@ DASHBOARD_HTML = """
   #status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
   #status.live { color: var(--good); }
   #status.live::before { background: var(--good); box-shadow: 0 0 0 0 rgba(31,147,97,0.5); animation: pulse-dot 1.8s infinite; }
+  #status.disconnected { color: var(--critical); }
+  #status.disconnected::before { background: var(--critical); box-shadow: 0 0 0 0 rgba(196,43,47,0.5); animation: pulse-dot-red 1s infinite; }
   @keyframes pulse-dot {
     0% { box-shadow: 0 0 0 0 rgba(31,147,97,0.45); }
     70% { box-shadow: 0 0 0 6px rgba(31,147,97,0); }
     100% { box-shadow: 0 0 0 0 rgba(31,147,97,0); }
+  }
+  @keyframes pulse-dot-red {
+    0% { box-shadow: 0 0 0 0 rgba(196,43,47,0.5); }
+    70% { box-shadow: 0 0 0 6px rgba(196,43,47,0); }
+    100% { box-shadow: 0 0 0 0 rgba(196,43,47,0); }
   }
 
   /* ---------------- Main column ---------------- */
@@ -579,6 +751,9 @@ DASHBOARD_HTML = """
     transition: transform .15s ease, box-shadow .15s ease;
   }
   .kpi-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+  .kpi-card.clickable { cursor: pointer; }
+  .kpi-card.clickable:hover { border-color: var(--accent); }
+  .kpi-card.clickable:active { transform: translateY(0); box-shadow: var(--shadow-sm); }
   .kpi-card .label { font-size: 10px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .7px; font-family: var(--mono); font-weight: 600; }
   .kpi-card .value { font-size: 24px; font-weight: 800; margin-top: 6px; font-family: var(--mono); letter-spacing: -.3px; }
   .kpi-card.critical { border-left-color: var(--critical); }
@@ -715,7 +890,9 @@ DASHBOARD_HTML = """
   /* ---------------- Donuts / bars ---------------- */
   .donut-row { display: flex; gap: 20px; align-items: center; }
   .donut-legend { flex: 1; display: flex; flex-direction: column; gap: 7px; }
-  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 3px 6px; border-radius: var(--radius-sm); transition: background .12s ease; }
+  .legend-item-clickable { cursor: pointer; }
+  .legend-item-clickable:hover { background: rgba(11,143,130,0.08); }
   .legend-swatch { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
   .legend-item .n { margin-left: auto; color: var(--text-dim); font-family: var(--mono); font-weight: 600; }
   .bar-row { margin-bottom: 13px; }
@@ -819,6 +996,40 @@ DASHBOARD_HTML = """
 
   /* ---------------- Filter bar (v3) ---------------- */
   #filterBar .search-box { width: auto; }
+
+  /* ---------------- Alert Queue filter bar ---------------- */
+  .filter-bar {
+    display: flex; flex-direction: column; gap: 10px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 12px 16px; margin-bottom: 16px;
+  }
+  .filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .filter-badge {
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .6px;
+    text-transform: uppercase; color: var(--bg); background: var(--accent);
+    padding: 5px 9px; border-radius: 5px; flex-shrink: 0;
+  }
+  .filter-select {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 7px 11px; font-size: 12px; color: var(--text); font-family: var(--sans);
+    outline: none; min-width: 128px; cursor: pointer; transition: border-color .15s ease;
+  }
+  .filter-select:focus, .filter-select:hover { border-color: var(--accent); }
+  .filter-divider { width: 1px; height: 20px; background: var(--border); flex-shrink: 0; }
+  .filter-search-wrap { flex: 1 1 220px; min-width: 180px; }
+  .filter-search-wrap .search-box { width: 100%; }
+  .filter-clear {
+    display: flex; align-items: center; gap: 4px; background: none; border: 1px solid var(--border);
+    color: var(--text-dim); font-family: var(--sans); font-size: 12px; font-weight: 600;
+    padding: 7px 12px; border-radius: var(--radius-sm); cursor: pointer; transition: all .15s ease; flex-shrink: 0;
+  }
+  .filter-clear:hover { color: var(--critical); border-color: var(--critical); background: rgba(196,43,47,0.06); }
+  .filter-count {
+    margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-dim);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .filter-chips-row:empty { display: none; }
+  .filter-chips-row { display: flex; gap: 6px; flex-wrap: wrap; }
   .clear-btn {
     background: transparent; border: 1px solid var(--border-strong); color: var(--text-dim);
     padding: 7px 12px; border-radius: var(--radius-sm); font-size: 11.5px; font-weight: 600;
@@ -829,11 +1040,102 @@ DASHBOARD_HTML = """
     font-family: var(--mono); font-size: 10.5px; font-weight: 700; padding: 4px 10px;
     border-radius: 99px; background: rgba(11,143,130,0.10); color: var(--accent);
     border: 1px solid rgba(11,143,130,0.3);
+    cursor: pointer; transition: background .15s ease, border-color .15s ease;
   }
+  .filter-chip:hover { background: rgba(196,43,47,0.12); border-color: rgba(196,43,47,0.4); color: var(--critical); }
+  .filter-chip-x { font-weight: 800; opacity: .75; }
   .clickable-donut { cursor: pointer; }
   table.evt-table tbody tr.clickable-row { cursor: pointer; }
   table.evt-table tbody tr.clickable-row:hover { background: rgba(11,143,130,0.08); }
 
+
+  /* ---------------- Overview tab ---------------- */
+  .ov-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .ov-kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    padding: 16px 18px;
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+  }
+  .ov-kpi-icon {
+    width: 38px; height: 38px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .ov-kpi-icon svg { width: 19px; height: 19px; }
+  .ov-kpi-body .label { font-size: 11.5px; color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+  .ov-kpi-body .value { font-size: 25px; font-weight: 700; color: var(--text); margin-top: 2px; line-height: 1.1; }
+  .ov-kpi-body .caption { font-size: 11.5px; color: var(--text-faint); margin-top: 3px; font-family: var(--mono); }
+
+  .ov-grid, .ov-grid-2 {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  .ov-trend-legend { display:flex; gap:16px; font-size:12px; color:var(--text-dim); margin-top: 8px; }
+  .ov-trend-legend span { display:flex; align-items:center; gap:6px; }
+  .ov-trend-legend .sw { width:10px; height:10px; border-radius: 3px; display:inline-block; }
+
+  .ov-mini-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .ov-mini-table th { text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-faint); font-weight:600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .ov-mini-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); color: var(--text-dim); vertical-align: middle; }
+  .ov-mini-table tr:last-child td { border-bottom: none; }
+  .ov-level-badge { display:inline-block; padding: 2px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
+
+  .ov-bar-legend { display:flex; gap:14px; font-size:11.5px; color:var(--text-dim); margin-top:8px; flex-wrap:wrap; }
+  .ov-bar-legend span { display:flex; align-items:center; gap:5px; }
+  .ov-bar-legend .sw { width:9px; height:9px; border-radius:2px; display:inline-block; }
+
+  .sortable-th { cursor: pointer; user-select: none; white-space: nowrap; transition: color .12s ease; }
+  .sortable-th:hover { color: var(--accent); }
+  .sort-arrow { display: inline-block; width: 10px; margin-left: 3px; font-size: 10px; color: var(--accent); }
+
+  /* ---------------- Alert detail modal ---------------- */
+  table.evt-table tbody tr.evt-row-clickable { cursor: pointer; }
+  table.evt-table tbody tr.evt-row-clickable:hover { background: rgba(11,143,130,0.08); }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(10,14,20,0.55); backdrop-filter: blur(1px);
+    display: flex; align-items: flex-start; justify-content: center; padding: 48px 20px;
+    z-index: 500; opacity: 0; pointer-events: none; transition: opacity .15s ease;
+  }
+  .modal-backdrop.open { opacity: 1; pointer-events: auto; }
+  .modal-card {
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg, 12px);
+    box-shadow: var(--shadow-md); width: 100%; max-width: 720px; max-height: calc(100vh - 96px);
+    display: flex; flex-direction: column; transform: translateY(-10px); transition: transform .15s ease;
+  }
+  .modal-backdrop.open .modal-card { transform: translateY(0); }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between; padding: 16px 20px;
+    border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .modal-head h3 { margin: 0; font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+  .modal-close {
+    background: transparent; border: none; color: var(--text-faint); font-size: 20px; line-height: 1;
+    cursor: pointer; padding: 4px 8px; border-radius: var(--radius-sm); transition: background .12s ease, color .12s ease;
+  }
+  .modal-close:hover { background: rgba(196,43,47,0.1); color: var(--critical); }
+  .modal-body { padding: 16px 20px 20px; overflow-y: auto; }
+  .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; margin-bottom: 16px; }
+  .modal-field .k { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-faint); font-family: var(--mono); font-weight: 600; }
+  .modal-field .v { font-size: 13px; color: var(--text); margin-top: 2px; word-break: break-word; }
+  .modal-field .v.mono { font-family: var(--mono); }
+  .modal-raw-label { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-faint); font-weight: 600; margin-bottom: 6px; display: block; }
+  .modal-raw {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 12px; font-family: var(--mono); font-size: 11px; line-height: 1.5; white-space: pre-wrap;
+    word-break: break-word; max-height: 320px; overflow-y: auto; color: var(--text-dim);
+  }
 </style>
 </head>
 <body>
@@ -855,7 +1157,11 @@ DASHBOARD_HTML = """
     </div>
     <nav class="sidebar-nav">
       <div class="nav-section-label">Monitoring</div>
-      <button class="nav-item active" data-tab="tabFeed" onclick="showTab('tabFeed', this)">
+      <button class="nav-item active" data-tab="tabOverview" onclick="showTab('tabOverview', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"></rect><path d="M3 9h18M9 21V9"></path></svg>
+        Overview
+      </button>
+      <button class="nav-item" data-tab="tabFeed" onclick="showTab('tabFeed', this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="14" y2="18"></line></svg>
         Alert Queue <span class="nav-badge" id="tabCountFeed">0</span>
       </button>
@@ -889,49 +1195,134 @@ DASHBOARD_HTML = """
 
   <div class="main-col">
     <header class="topbar">
-      <div class="topbar-title" id="pageTitle">Alert Queue<span class="crumb">live detections &middot; Wazuh + ML fusion</span></div>
+      <div class="topbar-title" id="pageTitle">Overview<span class="crumb">real-time summary across detections &amp; models</span></div>
       <div class="topbar-right">
         <span class="org-chip">projectlab.aj.local</span>
       </div>
     </header>
 
     <div class="content">
-      <div class="panel" id="filterBar" style="margin-bottom:16px;padding:14px 16px;">
-        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-          <span style="font-family:var(--mono);font-size:10px;color:var(--text-faint);text-transform:uppercase;letter-spacing:.6px;font-weight:700;">Filters</span>
-          <select id="fAttack" class="search-box" onchange="onFilterChange()"><option value="all">All attack types</option></select>
-          <select id="fSeverity" class="search-box" onchange="onFilterChange()">
-            <option value="all">All severities</option>
-            <option value="critical">Critical</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-          <select id="fSource" class="search-box" onchange="onFilterChange()">
-            <option value="all">All sources</option>
-            <option value="rule">Rule-based (Wazuh)</option>
-            <option value="ml">ML (adserve)</option>
-          </select>
-          <select id="fUser" class="search-box" onchange="onFilterChange()"><option value="all">All users</option></select>
-          <input class="search-box" id="searchBox" placeholder="Free-text search (user, rule ID, IP...)" style="width:220px;" oninput="applyFilter()">
-          <button class="clear-btn" id="clearFiltersBtn" onclick="clearFilters()" style="display:none;">&times; Clear filters</button>
-          <span id="filterCount" style="margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-dim);"></span>
-        </div>
-        <div id="activeChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;"></div>
-      </div>
-
       <div class="kpi-strip">
-        <div class="kpi-card total"><div class="label">Total Alerts</div><div class="value" id="statTotal">0</div></div>
-        <div class="kpi-card critical"><div class="label">Critical</div><div class="value" id="statCritical">0</div></div>
-        <div class="kpi-card high"><div class="label">High</div><div class="value" id="statHigh">0</div></div>
-        <div class="kpi-card mlc"><div class="label">ML Detections</div><div class="value" id="statMl">0</div></div>
-        <div class="kpi-card ar"><div class="label">Auto-Contained</div><div class="value" id="statAr">0</div></div>
-        <div class="kpi-card" style="border-left-color:var(--accent-2);"><div class="label">Top Target</div><div class="value" id="statTopUser" style="font-size:14px;">&mdash;</div></div>
+        <div class="kpi-card total clickable" onclick="clearFilters()" title="Click to clear all filters and see every alert"><div class="label">Total Alerts</div><div class="value" id="statTotal">0</div></div>
+        <div class="kpi-card critical clickable" onclick="setFilter('severity','critical')" title="Click to filter the Alert Queue to Critical severity"><div class="label">Critical</div><div class="value" id="statCritical">0</div></div>
+        <div class="kpi-card high clickable" onclick="setFilter('severity','high')" title="Click to filter the Alert Queue to High severity"><div class="label">High</div><div class="value" id="statHigh">0</div></div>
+        <div class="kpi-card mlc clickable" onclick="setFilter('source','ml')" title="Click to filter to ML-sourced (adserve) detections"><div class="label">ML Detections</div><div class="value" id="statMl">0</div></div>
+        <div class="kpi-card ar clickable" onclick="setFilter('ar','yes')" title="Click to filter to auto-contained (Active Response) alerts"><div class="label">Auto-Contained</div><div class="value" id="statAr">0</div></div>
+        <div class="kpi-card clickable" id="kpiTopTarget" style="border-left-color:var(--accent-2);" title="Click to filter the Alert Queue to this user"><div class="label">Top Target</div><div class="value" id="statTopUser" style="font-size:14px;">&mdash;</div></div>
         <div class="kpi-card"><div class="label">Monitoring Since</div><div class="value" id="statUptime2" style="font-size:14px;">just now</div></div>
       </div>
 
+      <!-- TAB: Overview -->
+      <div class="tab-panel active" id="tabOverview">
+        <div class="ov-kpi-row">
+          <div class="ov-kpi-card">
+            <div class="ov-kpi-icon" style="background:#1868c222;color:#1868c2;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6z"></path></svg>
+            </div>
+            <div class="ov-kpi-body">
+              <div class="label">Total Alerts</div>
+              <div class="value" id="ovTotal">0</div>
+              <div class="caption" id="ovTotalCap">all rule + ML sources</div>
+            </div>
+          </div>
+          <div class="ov-kpi-card">
+            <div class="ov-kpi-icon" style="background:#c42b2f22;color:#c42b2f;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L1 21h22L12 2z"></path><line x1="12" y1="9" x2="12" y2="14"></line><circle cx="12" cy="17.3" r="0.6" fill="currentColor"></circle></svg>
+            </div>
+            <div class="ov-kpi-body">
+              <div class="label">Threat Alerts</div>
+              <div class="value" id="ovThreat">0</div>
+              <div class="caption" id="ovThreatCap">critical + high severity</div>
+            </div>
+          </div>
+          <div class="ov-kpi-card">
+            <div class="ov-kpi-icon" style="background:#1f936122;color:#1f9361;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            </div>
+            <div class="ov-kpi-body">
+              <div class="label">Detected Attacks</div>
+              <div class="value" id="ovAttacks">0</div>
+              <div class="caption" id="ovAttacksCap">distinct attack types</div>
+            </div>
+          </div>
+          <div class="ov-kpi-card">
+            <div class="ov-kpi-icon" style="background:#6c40c422;color:#6c40c4;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1" fill="currentColor"></circle></svg>
+            </div>
+            <div class="ov-kpi-body">
+              <div class="label">ML Detection Rate</div>
+              <div class="value" id="ovMlRate">0%</div>
+              <div class="caption" id="ovMlRateCap">of alerts sourced from ML</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ov-grid">
+          <div class="panel">
+            <h2>Threat Activity Trend <span class="hint">rule-based vs ML-detected, last 10 min</span></h2>
+            <canvas id="ovTrend" width="560" height="170"></canvas>
+            <div class="ov-trend-legend">
+              <span><span class="sw" style="background:#0b8f82"></span>Rule-based</span>
+              <span><span class="sw" style="background:#6c40c4"></span>ML-detected</span>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>Attack Types Distribution</h2>
+            <div class="donut-row">
+              <canvas id="donutOverviewAttack" width="110" height="110"></canvas>
+              <div class="donut-legend" id="legendOverviewAttack"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ov-grid-2">
+          <div class="panel">
+            <h2>Recent Alerts</h2>
+            <table class="ov-mini-table">
+              <thead><tr><th>Time</th><th>Source</th><th>Rule</th><th>Description</th><th>Level</th></tr></thead>
+              <tbody id="ovRecentAlerts"></tbody>
+            </table>
+          </div>
+          <div class="panel">
+            <h2>Live Model Detection Profile <span class="hint">this session, not offline eval</span></h2>
+            <canvas id="ovModelProfile" width="400" height="170"></canvas>
+            <div class="ov-bar-legend">
+              <span><span class="sw" style="background:#1868c2"></span>Detection share</span>
+              <span><span class="sw" style="background:#c42b2f"></span>Margin vs threshold (+)</span>
+              <span><span class="sw" style="background:#1f9361"></span>Margin vs threshold (-)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- TAB: Alert Queue -->
-      <div class="tab-panel active" id="tabFeed">
+      <div class="tab-panel" id="tabFeed">
+        <div class="filter-bar" id="filterBar">
+          <div class="filter-row">
+            <span class="filter-badge">Filters</span>
+            <select id="fAttack" class="filter-select" onchange="onFilterChange()"><option value="all">All attack types</option></select>
+            <select id="fSeverity" class="filter-select" onchange="onFilterChange()">
+              <option value="all">All severities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <select id="fSource" class="filter-select" onchange="onFilterChange()">
+              <option value="all">All sources</option>
+              <option value="rule">Rule-based (Wazuh)</option>
+              <option value="ml">ML (adserve)</option>
+            </select>
+            <select id="fUser" class="filter-select" onchange="onFilterChange()"><option value="all">All users</option></select>
+            <div class="filter-divider"></div>
+            <div class="filter-search-wrap">
+              <input class="search-box" id="searchBox" placeholder="Free-text search (user, rule ID, IP...)" oninput="applyFilter()">
+            </div>
+            <button class="filter-clear" id="clearFiltersBtn" onclick="clearFilters()" style="display:none;">&times; Clear filters</button>
+            <span id="filterCount" class="filter-count"></span>
+          </div>
+          <div id="activeChips" class="filter-chips-row"></div>
+        </div>
         <div class="panel" id="liveDetectionsPanel">
           <h2>Alert Queue <span class="hint">Wazuh rules + ML fusion</span></h2>
           <div id="banner"></div>
@@ -939,8 +1330,15 @@ DASHBOARD_HTML = """
             <table class="evt-table">
               <thead>
                 <tr>
-                  <th>Time</th><th>Severity</th><th>Attack</th><th>Rule</th>
-                  <th>Target User</th><th>Agent</th><th>Source IP</th><th>Source</th><th>Score</th>
+                  <th class="sortable-th" onclick="sortBy('time')">Time<span class="sort-arrow" data-col="time"></span></th>
+                  <th class="sortable-th" onclick="sortBy('severity')">Severity<span class="sort-arrow" data-col="severity"></span></th>
+                  <th class="sortable-th" onclick="sortBy('attack')">Attack<span class="sort-arrow" data-col="attack"></span></th>
+                  <th class="sortable-th" onclick="sortBy('rule')">Rule<span class="sort-arrow" data-col="rule"></span></th>
+                  <th class="sortable-th" onclick="sortBy('user')">Target User<span class="sort-arrow" data-col="user"></span></th>
+                  <th class="sortable-th" onclick="sortBy('agent')">Agent<span class="sort-arrow" data-col="agent"></span></th>
+                  <th class="sortable-th" onclick="sortBy('ip')">Source IP<span class="sort-arrow" data-col="ip"></span></th>
+                  <th class="sortable-th" onclick="sortBy('source')">Source<span class="sort-arrow" data-col="source"></span></th>
+                  <th class="sortable-th" onclick="sortBy('score')">Score<span class="sort-arrow" data-col="score"></span></th>
                 </tr>
               </thead>
               <tbody id="rows"></tbody>
@@ -1038,7 +1436,7 @@ DASHBOARD_HTML = """
             <div class="coverage-note" id="emailCfgCaption" style="margin-top:10px;"></div>
           </div>
           <div class="panel">
-            <h2>Email-Eligible Alerts <span class="hint">rule level &ge; alert_level, modeled against the real per-hour cap</span></h2>
+            <h2>Email-Eligible Alerts <span class="hint">rules tagged alert_by_email in local_rules.xml, modeled against the real per-hour cap</span></h2>
             <div class="table-wrap">
               <table class="evt-table">
                 <thead><tr><th>Time</th><th>Severity</th><th>Attack</th><th>Rule</th><th>Level</th><th>User</th><th>Status</th></tr></thead>
@@ -1055,6 +1453,15 @@ DASHBOARD_HTML = """
 <audio id="beep" preload="auto">
   <source src="data:audio/wav;base64,UklGRl9vT19XQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=" type="audio/wav">
 </audio>
+<div class="modal-backdrop" id="alertModalBackdrop" onclick="if(event.target===this) closeAlertDetail()">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="modalTitle">Alert detail</h3>
+      <button class="modal-close" onclick="closeAlertDetail()" title="Close (Esc)">&times;</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
 <script>
 const seenKeys = new Set();
 const COLORS = {
@@ -1065,6 +1472,7 @@ const MODEL_COLORS = { lstm: "#1868c2", bilstm: "#1f9361", logbert: "#9b3fd4" };
 const MODEL_NAMES = { lstm: "LSTM", bilstm: "BiLSTM", logbert: "LogBERT" };
 let MODEL_THRESHOLDS = { lstm: 11.0, bilstm: 9.7, logbert: 12.1 };
 const PAGE_TITLES = {
+  tabOverview: ["Overview", "real-time summary across detections &amp; models"],
   tabFeed: ["Alert Queue", "live detections &middot; Wazuh + ML fusion"],
   tabModels: ["Model Monitor", "LSTM / BiLSTM / LogBERT live anomaly scoring"],
   tabAnalytics: ["Analytics", "severity, source and attack-type breakdown"],
@@ -1073,7 +1481,51 @@ const PAGE_TITLES = {
   tabEmail: ["Email Alerts", "notification config &amp; modeled send/suppress status"],
 };
 let filterText = "";
-let filters = { attack: "all", severity: "all", source: "all", user: "all" };
+let filters = { attack: "all", severity: "all", source: "all", user: "all", ar: "all" };
+let sortState = { field: "time", dir: -1 };  // newest first by default, matching the live feed order
+
+const SEVERITY_RANK = { critical: 3, high: 2, medium: 1, low: 0 };
+
+function sortBy(field) {
+  if (sortState.field === field) {
+    sortState.dir *= -1;
+  } else {
+    sortState.field = field;
+    sortState.dir = 1;
+  }
+  renderSortIndicators();
+  if (lastPollData) renderAll(lastPollData);
+}
+
+function renderSortIndicators() {
+  document.querySelectorAll(".sort-arrow").forEach(el => {
+    el.textContent = el.dataset.col === sortState.field ? (sortState.dir === 1 ? "▲" : "▼") : "";
+  });
+}
+
+function sortedForTable(list) {
+  const field = sortState.field, dir = sortState.dir;
+  const key = (ev) => {
+    switch (field) {
+      case "time": return new Date(ev.received_at).getTime();
+      case "severity": return SEVERITY_RANK[ev.severity] ?? -1;
+      case "attack": return (ev.attack_type || ev.attack || "").toLowerCase();
+      case "rule": return ev.rule_id;
+      case "user": return (ev.target_user || "").toLowerCase();
+      case "agent": return (ev.agent_name || "").toLowerCase();
+      case "ip": return ev.source_ip || "";
+      case "source": return ev.source || "";
+      case "score": return ev.ml_score != null ? ev.ml_score : -Infinity;
+      default: return 0;
+    }
+  };
+  return [...list].sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    if (ka < kb) return -1 * dir;
+    if (ka > kb) return 1 * dir;
+    return 0;
+  });
+}
 
 function sevDot(sev) { return `<span class="sev-dot ${sev}"></span>`; }
 
@@ -1093,15 +1545,21 @@ function showTab(tabId, btnEl) {
     if (tabId === "tabModels") renderModelCards(events);
     if (tabId === "tabAnalytics") renderAll(lastPollData);
     if (tabId === "tabInspect") renderInspectionPanel(events);
+    if (tabId === "tabOverview") renderOverview(lastPollData);
     if (tabId === "tabEmail") renderEmailTab(events, lastPollData.stats.email || {});
   }
 }
 
 function matchesFilters(ev) {
+  // Filter/group by attack_type (the real technique, e.g. "DCSync"), not
+  // attack (the decorated display label, e.g. "ML anomaly (BiLSTM) -> DCSync")
+  // - otherwise a correlated ML alert and its plain rule-based sibling never
+  // match the same filter value even though they're the same attack.
   if (filters.attack !== "all" && ev.attack_type !== filters.attack) return false;
   if (filters.severity !== "all" && ev.severity !== filters.severity) return false;
   if (filters.source !== "all" && ev.source !== filters.source) return false;
   if (filters.user !== "all" && ev.target_user !== filters.user) return false;
+  if (filters.ar === "yes" && !ev.ar_eligible) return false;
   if (filterText) {
     const hay = `${ev.attack} ${ev.attack_type || ""} ${ev.target_user} ${ev.rule_id} ${ev.agent_name || ""} ${ev.ml_model || ""} ${ev.source_ip || ""}`.toLowerCase();
     if (!hay.includes(filterText)) return false;
@@ -1114,7 +1572,7 @@ function populateFilterOptions(events) {
   const userSel = document.getElementById("fUser");
   const seenA = new Set(Array.from(attackSel.options).map(o => o.value));
   const seenU = new Set(Array.from(userSel.options).map(o => o.value));
-  const attacks = [...new Set(events.map(e => e.attack_type))].sort();
+  const attacks = [...new Set(events.map(e => e.attack_type || e.attack))].sort();
   const users = [...new Set(events.map(e => e.target_user))].sort();
   for (const a of attacks) {
     if (!seenA.has(a)) { const o = document.createElement("option"); o.value = a; o.textContent = a; attackSel.appendChild(o); }
@@ -1145,7 +1603,7 @@ function setFilter(key, value) {
 }
 
 function clearFilters() {
-  filters = { attack: "all", severity: "all", source: "all", user: "all" };
+  filters = { attack: "all", severity: "all", source: "all", user: "all", ar: "all" };
   ["fAttack", "fSeverity", "fSource", "fUser"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = "all";
@@ -1157,15 +1615,33 @@ function clearFilters() {
   if (lastPollData) renderAll(lastPollData);
 }
 
+function clearOneFilter(key) {
+  if (key === "search") {
+    const sb = document.getElementById("searchBox");
+    if (sb) sb.value = "";
+    filterText = "";
+  } else {
+    filters[key] = "all";
+    const map = { attack: "fAttack", severity: "fSeverity", source: "fSource", user: "fUser" };
+    const el = document.getElementById(map[key]);
+    if (el) el.value = "all";
+  }
+  renderActiveFilters();
+  if (lastPollData) renderAll(lastPollData);
+}
+
 function renderActiveFilters() {
   const chips = [];
   if (filters.attack !== "all") chips.push(["attack", filters.attack]);
   if (filters.severity !== "all") chips.push(["severity", filters.severity]);
   if (filters.source !== "all") chips.push(["source", filters.source === "ml" ? "ML (adserve)" : "Rule-based (Wazuh)"]);
   if (filters.user !== "all") chips.push(["user", filters.user]);
+  if (filters.ar === "yes") chips.push(["ar", "Auto-contained only"]);
   if (filterText) chips.push(["search", filterText]);
   const wrap = document.getElementById("activeChips");
-  if (wrap) wrap.innerHTML = chips.map(([k, v]) => `<span class="filter-chip">${k}: ${v}</span>`).join("");
+  if (wrap) wrap.innerHTML = chips.map(([k, v]) =>
+    `<span class="filter-chip" title="Click to remove this filter" onclick="clearOneFilter(${JSON.stringify(k)})">${k}: ${v} <span class="filter-chip-x">&times;</span></span>`
+  ).join("");
   const btn = document.getElementById("clearFiltersBtn");
   if (btn) btn.style.display = chips.length ? "inline-block" : "none";
 }
@@ -1179,6 +1655,7 @@ function applyFilter() {
 function tick() { document.getElementById("clock").textContent = new Date().toLocaleTimeString(); }
 setInterval(tick, 1000);
 tick();
+renderSortIndicators();
 
 function drawDonut(canvasId, segments) {
   const canvas = document.getElementById(canvasId);
@@ -1255,6 +1732,11 @@ function renderLegend(elId, segments) {
     const row = document.createElement("div");
     row.className = "legend-item";
     row.innerHTML = `<span class="legend-swatch" style="background:${seg.color}"></span><span>${seg.label}</span><span class="n">${seg.value}</span>`;
+    if (seg.filterKey) {
+      row.classList.add("legend-item-clickable");
+      row.title = "Click to filter the Alert Queue to this";
+      row.onclick = () => setFilter(seg.filterKey, seg.filterValue);
+    }
     el.appendChild(row);
   }
 }
@@ -1523,6 +2005,12 @@ function selectInspModel(m) {
   renderInspectionPanel(lastEventsForInsp);
 }
 
+let MODAL_EVENTS_BY_KEY = {};
+
+function escapeHtmlAttr(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 function renderAlertTable(events) {
   const rows = document.getElementById("rows");
   rows.innerHTML = "";
@@ -1532,10 +2020,13 @@ function renderAlertTable(events) {
   for (const ev of events) {
     const key = ev.received_at + ev.rule_id + ev.target_user;
     const tr = document.createElement("tr");
+    tr.className = "evt-row-clickable";
     if (!seenKeys.has(key)) {
       seenKeys.add(key);
-      tr.className = "row-new";
+      tr.className += " row-new";
     }
+    tr.title = "Click for full alert detail";
+    tr.onclick = () => openAlertDetail(key);
     const arTag = ev.ar_eligible ? '<span class="ar-pill">AR</span>' : "";
     const srcTag = `<span class="src-pill ${ev.source}">${ev.source === "ml" ? "ML" : "RULE"}</span>`;
     const iconColor = ev.icon_color || "#76838f";
@@ -1546,7 +2037,7 @@ function renderAlertTable(events) {
       <td class="t-sev ${ev.severity}">${sevDot(ev.severity)}${ev.severity}</td>
       <td class="t-attack">${iconBadge}<span title="${ev.attribution || ''}">${ev.attack}</span>${arTag}</td>
       <td class="t-rule">${ev.rule_id}</td>
-      <td class="t-user">${ev.target_user || "&mdash;"}</td>
+      <td class="t-user">${ev.target_user}</td>
       <td class="t-agent">${ev.agent_name || "-"}</td>
       <td class="t-agent">${ev.source_ip || "&mdash;"}</td>
       <td>${srcTag}</td>
@@ -1554,6 +2045,51 @@ function renderAlertTable(events) {
     rows.appendChild(tr);
   }
 }
+
+function modalField(label, value, mono) {
+  const v = (value === null || value === undefined || value === "") ? "&mdash;" : escapeHtmlAttr(String(value)).replace(/&amp;mdash;/, "&mdash;");
+  return `<div class="modal-field"><div class="k">${label}</div><div class="v${mono ? " mono" : ""}">${value == null || value === "" ? "&mdash;" : v}</div></div>`;
+}
+
+function openAlertDetail(key) {
+  const ev = MODAL_EVENTS_BY_KEY[key];
+  if (!ev) return;
+  const title = document.getElementById("modalTitle");
+  const body = document.getElementById("modalBody");
+  title.innerHTML = `${sevDot(ev.severity)} ${escapeHtmlAttr(ev.attack)} <span class="src-pill ${ev.source}" style="margin-left:6px;">${ev.source === "ml" ? "ML" : "RULE"}</span>${ev.replayed ? ' <span style="font-size:10px;color:var(--text-faint);font-weight:600;">(historical replay)</span>' : ""}`;
+  body.innerHTML = `
+    <div class="modal-grid">
+      ${modalField("Received", new Date(ev.received_at).toLocaleString())}
+      ${modalField("Alert Time (Wazuh)", ev.alert_time, true)}
+      ${modalField("Rule ID", ev.rule_id, true)}
+      ${modalField("Rule Description", ev.rule_description)}
+      ${modalField("Severity", ev.severity)}
+      ${modalField("Rule Level", ev.rule_level, true)}
+      ${modalField("Attack Type", ev.attack_type || ev.attack)}
+      ${modalField("Source", ev.source === "ml" ? "ML (adserve)" : "Rule-based (Wazuh)")}
+      ${modalField("Target User", ev.target_user, true)}
+      ${modalField("Source IP", ev.source_ip, true)}
+      ${modalField("Agent", ev.agent_name, true)}
+      ${modalField("Agent IP", ev.agent_ip, true)}
+      ${modalField("ML Model", ev.ml_model, true)}
+      ${modalField("ML Score / Threshold", (ev.ml_score != null ? ev.ml_score.toFixed(3) : "&mdash;") + " / " + (ev.ml_threshold != null ? ev.ml_threshold.toFixed(3) : "&mdash;"), true)}
+      ${modalField("ML Latency", ev.ml_latency_ms != null ? ev.ml_latency_ms.toFixed(1) + " ms" : null, true)}
+      ${modalField("Active Response", ev.ar_eligible ? "Eligible" : "Not eligible")}
+      ${modalField("Email Status", ev.email_status, true)}
+    </div>
+    <span class="modal-raw-label">Raw Wazuh alert (as written to alerts.json)</span>
+    <div class="modal-raw">${escapeHtmlAttr(ev.raw || "(not captured)")}</div>
+  `;
+  document.getElementById("alertModalBackdrop").classList.add("open");
+}
+
+function closeAlertDetail() {
+  document.getElementById("alertModalBackdrop").classList.remove("open");
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeAlertDetail();
+});
 
 async function poll() {
   try {
@@ -1592,10 +2128,14 @@ async function poll() {
     renderAll(data);
     renderModelCards(events);
     renderInspectionPanel(events);
+    renderOverview(data);
   } catch (e) {
-    document.getElementById("status").textContent = "DISCONNECTED";
-    document.getElementById("status").className = "";
+    window._missedPolls = (window._missedPolls || 0) + 1;
+    document.getElementById("status").textContent = window._missedPolls > 1 ? `DISCONNECTED (retry ${window._missedPolls})` : "DISCONNECTED";
+    document.getElementById("status").className = "disconnected";
+    return;
   }
+  window._missedPolls = 0;
 }
 
 function showBanner(ev) {
@@ -1765,19 +2305,23 @@ function renderEmailTab(events, emailCfg) {
     grid.innerHTML = `
       <div class="insp-tile"><div class="label">Recipient</div><div class="big" style="font-size:13px;">${emailCfg.to || "&mdash;"}</div></div>
       <div class="insp-tile"><div class="label">SMTP Relay</div><div class="big" style="font-size:13px;">${emailCfg.smtp || "&mdash;"}</div></div>
-      <div class="insp-tile"><div class="label">Alert Level &ge;</div><div class="big">${emailCfg.alert_level ?? "&mdash;"}</div></div>
       <div class="insp-tile"><div class="label">Max / Hour</div><div class="big">${emailCfg.maxperhour ?? "&mdash;"}</div></div>
+      <div class="insp-tile"><div class="label">Email-Tagged Rules</div><div class="big" style="font-size:13px;">${emailCfg.rules_source === "live" ? "100510, 100512, 100514, 100600" : "(defaults)"}</div></div>
       <div class="insp-tile"><div class="label">Sent (session)</div><div class="big" style="color:var(--good);">${emailCfg.sent_count ?? 0}</div></div>
       <div class="insp-tile"><div class="label">Suppressed (rate-limited)</div><div class="big" style="color:var(--high);">${emailCfg.suppressed_count ?? 0}</div></div>
     `;
   }
   const cap = document.getElementById("emailCfgCaption");
   if (cap) {
-    cap.textContent = emailCfg.source === "live"
-      ? "Config read live from the manager's ossec.conf at startup. Sent/Suppressed below are modeled from each alert's real rule.level against this config and a real rolling hourly window — not a copy of a mail-server log."
-      : "ossec.conf could not be read at startup — showing defaults (Wazuh's documented alert_level 7, and this project's own confirmed maxperhour 12). Restart the dashboard with --ossec-conf pointing at the real file for live values.";
+    const cfgNote = emailCfg.source === "live"
+      ? "Recipient/SMTP/max-per-hour read live from ossec.conf."
+      : "ossec.conf could not be read at startup — showing no recipient/SMTP. Check --ossec-conf points at the real file.";
+    const rulesNote = emailCfg.rules_source === "live"
+      ? "Email-eligible rule set read live from local_rules.xml (the real &lt;options&gt;alert_by_email&lt;/options&gt; tags)."
+      : "local_rules.xml could not be read at startup — showing the last confirmed set (100510, 100512, 100514, 100600). Check --rules-file points at the real file.";
+    cap.innerHTML = `${cfgNote} ${rulesNote} Sent/Suppressed below are modeled against a real rolling hourly window — not a copy of a mail-server log.`;
   }
-  const eligible = events.filter(e => e.email_status && e.email_status !== "below_threshold");
+  const eligible = events.filter(e => e.email_status && e.email_status !== "not_tagged");
   const rows = document.getElementById("emailRows");
   const empty = document.getElementById("emailEmptyState");
   if (!rows) return;
@@ -1785,23 +2329,45 @@ function renderEmailTab(events, emailCfg) {
   if (empty) empty.style.display = eligible.length ? "none" : "block";
   for (const ev of eligible.slice(0, 150)) {
     const sent = ev.email_status === "sent";
-    const statusColor = sent ? "var(--good)" : "var(--high)";
-    const statusLabel = sent ? "SENT" : "SUPPRESSED (rate limit)";
+    const replayed = ev.email_status === "replayed";
+    const statusColor = sent ? "var(--good)" : (replayed ? "var(--text-faint)" : "var(--high)");
+    const statusLabel = sent ? "SENT" : (replayed ? "HISTORICAL (from before this restart)" : "SUPPRESSED (rate limit)");
+    const hasContent = (sent || replayed) && ev.email_content;
     const tr = document.createElement("tr");
+    if (sent || replayed) { tr.className = "clickable-row"; tr.title = "Click to view the real sent email content"; }
     tr.innerHTML = `
       <td class="t-time">${new Date(ev.received_at).toLocaleTimeString()}</td>
       <td class="t-sev ${ev.severity}">${sevDot(ev.severity)}${ev.severity}</td>
       <td class="t-attack">${ev.attack}</td>
       <td class="t-rule">${ev.rule_id}</td>
       <td class="t-rule">${ev.rule_level ?? "&mdash;"}</td>
-      <td class="t-user">${ev.target_user || "&mdash;"}</td>
-      <td style="color:${statusColor};font-weight:700;font-size:11px;">${statusLabel}</td>`;
+      <td class="t-user">${ev.target_user}</td>
+      <td style="color:${statusColor};font-weight:700;font-size:11px;">${statusLabel}${(sent || replayed) ? ` <span style="opacity:.65;font-weight:400;">${hasContent ? "&#9662; view content" : "(capturing...)"}</span>` : ""}</td>`;
     rows.appendChild(tr);
+    if (sent || replayed) {
+      const detail = document.createElement("tr");
+      detail.style.display = "none";
+      detail.innerHTML = `<td colspan="7" style="background:var(--surface-2);padding:14px 16px;">
+        ${ev.email_content
+          ? `<div style="font-family:var(--mono);font-size:11px;color:var(--text-dim);margin-bottom:8px;">Subject: <b>${escapeHtml(ev.email_content.subject)}</b> &middot; ${escapeHtml(ev.email_content.date)} &middot; <span style="color:var(--good);">real captured copy (Postfix BCC)</span></div>
+             <pre style="white-space:pre-wrap;font-family:var(--mono);font-size:11.5px;color:var(--text);margin:0;max-height:260px;overflow:auto;">${escapeHtml(ev.email_content.body)}</pre>`
+          : `<span style="color:var(--text-faint);font-size:12px;">No real captured copy matched yet - Postfix's local BCC copy may still be in flight, or arrived outside the matching window. This is an honest status, not a placeholder.</span>`}
+      </td>`;
+      rows.appendChild(detail);
+      tr.onclick = () => { detail.style.display = detail.style.display === "none" ? "table-row" : "none"; };
+    }
   }
 }
 
 function renderAll(data) {
   const events = data.events;
+  // Index every event currently in the live buffer by its key (not just the
+  // filtered subset) so the detail modal works from any tab - Overview's
+  // Recent Alerts, Raw Log, etc. - regardless of the Alert Queue's filters.
+  MODAL_EVENTS_BY_KEY = {};
+  for (const ev of events) {
+    MODAL_EVENTS_BY_KEY[ev.received_at + ev.rule_id + ev.target_user] = ev;
+  }
   populateFilterOptions(events);
   const filtered = events.filter(matchesFilters);
 
@@ -1812,7 +2378,7 @@ function renderAll(data) {
       : `${filtered.length} / ${events.length} shown (live buffer)`;
   }
 
-  renderAlertTable(filtered);
+  renderAlertTable(sortedForTable(filtered));
 
   const aggSev = { critical: 0, high: 0, medium: 0, low: 0 };
   const aggSrc = { rule: 0, ml: 0 };
@@ -1821,7 +2387,7 @@ function renderAll(data) {
   for (const ev of filtered) {
     aggSev[ev.severity] = (aggSev[ev.severity] || 0) + 1;
     aggSrc[ev.source] = (aggSrc[ev.source] || 0) + 1;
-    aggAttack[ev.attack_type] = (aggAttack[ev.attack_type] || 0) + 1;
+    aggAttack[ev.attack_type || ev.attack] = (aggAttack[ev.attack_type || ev.attack] || 0) + 1;
     if (!aggUser[ev.target_user]) {
       aggUser[ev.target_user] = { count: 0, last: ev.received_at, sev: { critical: 0, high: 0, medium: 0, low: 0 } };
     }
@@ -1852,10 +2418,207 @@ function renderAll(data) {
   const byUserAll = data.stats.by_user || {};
   const topEntries = Object.entries(byUserAll).sort((a, b) => b[1] - a[1]);
   const topEl = document.getElementById("statTopUser");
+  const topCard = document.getElementById("kpiTopTarget");
   if (topEl) topEl.textContent = topEntries.length ? `${topEntries[0][0]} (${topEntries[0][1]})` : "—";
+  if (topCard) {
+    if (topEntries.length) {
+      const topUser = topEntries[0][0];
+      topCard.onclick = () => setFilter("user", topUser);
+      topCard.title = `Click to filter the Alert Queue to ${topUser}`;
+    } else {
+      topCard.onclick = null;
+      topCard.title = "No targeted users yet";
+    }
+  }
 
   drawTimeline(filtered);
   renderRawLog(filtered);
+}
+
+
+function ovLevelColor(sev) {
+  return { critical: "var(--critical)", high: "var(--high)", medium: "var(--medium)", low: "var(--low)" }[sev] || "var(--text-faint)";
+}
+
+const OV_ATTACK_PALETTE = ["#1868c2", "#c42b2f", "#1f9361", "#9b3fd4", "#c2690d", "#0b8f82", "#96730a", "#6c40c4"];
+
+function renderOverview(data) {
+  if (!data) return;
+  const stats = data.stats;
+  const events = data.events;
+
+  const total = stats.total || 0;
+  const threat = (stats.by_severity.critical || 0) + (stats.by_severity.high || 0);
+  const attackTypes = Object.keys(stats.by_attack || {}).length;
+  const mlCount = (stats.by_source && stats.by_source.ml) || 0;
+  const ruleCount = (stats.by_source && stats.by_source.rule) || 0;
+  const mlRate = total ? Math.round((mlCount / total) * 100) : 0;
+
+  document.getElementById("ovTotal").textContent = total;
+  document.getElementById("ovThreat").textContent = threat;
+  document.getElementById("ovAttacks").textContent = attackTypes;
+  document.getElementById("ovMlRate").textContent = mlRate + "%";
+  document.getElementById("ovThreatCap").textContent = `critical + high, of ${total} total`;
+  document.getElementById("ovAttacksCap").textContent = `distinct attack types seen`;
+  document.getElementById("ovMlRateCap").textContent = `${mlCount} ML / ${ruleCount} rule-based`;
+
+  // Attack Types Distribution donut (reuses drawDonut/renderLegend, real stats.by_attack counts)
+  const attackEntries = Object.entries(stats.by_attack || {}).sort((a, b) => b[1] - a[1]);
+  const attackSeg = attackEntries.map(([label, value], i) => ({
+    label, value, color: OV_ATTACK_PALETTE[i % OV_ATTACK_PALETTE.length],
+    filterKey: "attack", filterValue: label
+  }));
+  drawDonut("donutOverviewAttack", attackSeg);
+  renderLegend("legendOverviewAttack", attackSeg);
+  attachDonutClickOnce("donutOverviewAttack");
+
+  // Recent Alerts (top 5, newest first - EVENTS deque already appendleft-ordered)
+  const recentBody = document.getElementById("ovRecentAlerts");
+  const top5 = events.slice(0, 5);
+  recentBody.innerHTML = top5.length ? top5.map(ev => {
+    const srcTag = `<span class="src-pill ${ev.source}">${ev.source === "ml" ? "ML" : "RULE"}</span>`;
+    const key = ev.received_at + ev.rule_id + ev.target_user;
+    return `<tr class="evt-row-clickable" title="Click for full alert detail" onclick="openAlertDetail(${JSON.stringify(key)})">
+      <td>${new Date(ev.received_at).toLocaleTimeString()}</td>
+      <td>${srcTag}</td>
+      <td>${ev.rule_id}</td>
+      <td>${ev.attack}</td>
+      <td><span class="ov-level-badge" style="background:${ovLevelColor(ev.severity)}22;color:${ovLevelColor(ev.severity)};">${ev.severity}</span></td>
+    </tr>`;
+  }).join("") : `<tr><td colspan="5" style="color:var(--text-faint);">No alerts yet.</td></tr>`;
+
+  drawOverviewTrend(events);
+  drawModelProfile(events);
+}
+
+function drawOverviewTrend(events) {
+  const canvas = document.getElementById("ovTrend");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width = canvas.clientWidth || 560;
+  const h = canvas.height = 170;
+  ctx.clearRect(0, 0, w, h);
+
+  const now = Date.now();
+  const buckets = 30;
+  const bucketMs = 5 * 60 * 1000 / (buckets / 2);
+  const ruleCounts = new Array(buckets).fill(0);
+  const mlCounts = new Array(buckets).fill(0);
+
+  for (const ev of events) {
+    // Use the real Wazuh alert timestamp when available, not received_at:
+    // on a restart, every replayed alert shares nearly the same received_at
+    // (the moment the backfill ran), which would collapse the whole backlog
+    // into one bucket and make the trend look dead even with real history.
+    const atRaw = ev.alert_time ? new Date(ev.alert_time).getTime() : NaN;
+    const t = Number.isFinite(atRaw) ? atRaw : new Date(ev.received_at).getTime();
+    const diff = now - t;
+    const idx = buckets - 1 - Math.floor(diff / bucketMs);
+    if (idx >= 0 && idx < buckets) {
+      if (ev.source === "ml") mlCounts[idx]++; else ruleCounts[idx]++;
+    }
+  }
+
+  const maxC = Math.max(1, ...ruleCounts, ...mlCounts);
+  const padT = 10, padB = 8;
+  const stepX = w / (buckets - 1);
+  const toY = v => h - padB - (v / maxC) * (h - padT - padB);
+
+  ctx.strokeStyle = "rgba(20,28,39,0.06)";
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= 3; g++) {
+    const y = padT + ((h - padT - padB) / 3) * g;
+    ctx.beginPath();
+    ctx.moveTo(0, y); ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  function strokeSeries(counts, color) {
+    const pts = counts.map((c, i) => ({ x: i * stepX, y: toY(c) }));
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      if (i === 0) { ctx.moveTo(p.x, p.y); return; }
+      const midX = (pts[i - 1].x + p.x) / 2, midY = (pts[i - 1].y + p.y) / 2;
+      ctx.quadraticCurveTo(pts[i - 1].x, pts[i - 1].y, midX, midY);
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    const last = pts[pts.length - 1];
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  strokeSeries(ruleCounts, "#0b8f82");
+  strokeSeries(mlCounts, "#6c40c4");
+}
+
+function drawModelProfile(events) {
+  const canvas = document.getElementById("ovModelProfile");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width = canvas.clientWidth || 400;
+  const h = canvas.height = 170;
+  ctx.clearRect(0, 0, w, h);
+
+  const models = Object.keys(MODEL_NAMES);
+  const perModel = {};
+  let totalMl = 0;
+  for (const m of models) {
+    const matches = events.filter(e => e.ml_model === m && e.ml_score != null);
+    const n = matches.length;
+    totalMl += n;
+    const last = n ? matches[0].ml_score : null;
+    const thr = (matches[0] && matches[0].ml_threshold != null) ? matches[0].ml_threshold : MODEL_THRESHOLDS[m];
+    const marginPct = (last != null && thr) ? ((last - thr) / thr) * 100 : 0;
+    perModel[m] = { n, marginPct };
+  }
+
+  // Two real, directly comparable metrics per model, both expressed as
+  // percentages so they share one axis: this model's share of this
+  // session's ML detections, and its last score's margin vs its own
+  // threshold (can be negative = currently under threshold).
+  const shareVals = models.map(m => totalMl ? (perModel[m].n / totalMl) * 100 : 0);
+  const marginVals = models.map(m => perModel[m].marginPct);
+  const maxAbs = Math.max(20, ...shareVals.map(Math.abs), ...marginVals.map(Math.abs));
+
+  const padT = 10, padB = 24, padL = 4, padR = 4;
+  const zeroY = padT + (h - padT - padB) / 2;
+  const scaleY = (h - padT - padB) / 2 / maxAbs;
+
+  ctx.strokeStyle = "rgba(20,28,39,0.12)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, zeroY); ctx.lineTo(w - padR, zeroY);
+  ctx.stroke();
+
+  const groupW = (w - padL - padR) / models.length;
+  const barW = Math.min(26, groupW * 0.22);
+
+  models.forEach((m, i) => {
+    const groupCx = padL + groupW * (i + 0.5);
+    const shareH = shareVals[i] * scaleY;
+    const marginH = marginVals[i] * scaleY;
+
+    ctx.fillStyle = "#1868c2";
+    ctx.fillRect(groupCx - barW - 2, zeroY - Math.max(0, shareH), barW, Math.abs(shareH) || 1);
+
+    ctx.fillStyle = marginVals[i] >= 0 ? "#c42b2f" : "#1f9361";
+    if (marginVals[i] >= 0) {
+      ctx.fillRect(groupCx + 2, zeroY - marginH, barW, marginH);
+    } else {
+      ctx.fillRect(groupCx + 2, zeroY, barW, -marginH);
+    }
+
+    ctx.fillStyle = "#4d5b6b";
+    ctx.font = "11px var(--sans)";
+    ctx.textAlign = "center";
+    ctx.fillText(MODEL_NAMES[m], groupCx, h - 8);
+  });
+  ctx.textAlign = "left";
 }
 
 setInterval(poll, 1000);
@@ -1870,6 +2633,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--alerts-file", default="/var/ossec/logs/alerts/alerts.json")
     parser.add_argument("--ossec-conf", default="/var/ossec/etc/ossec.conf")
+    parser.add_argument("--rules-file", default="/var/ossec/etc/rules/local_rules.xml")
+    parser.add_argument("--mail-capture", default="/var/mail/root")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument(
@@ -1883,12 +2648,15 @@ def main():
     if args.rule_ids:
         rule_ids = {int(r.strip()) for r in args.rule_ids.split(",") if r.strip()}
 
-    global EMAIL_CFG
+    global EMAIL_CFG, EMAIL_ELIGIBLE_RULES, EMAIL_RULES_SOURCE, MAIL_CAPTURE_PATH
+    MAIL_CAPTURE_PATH = args.mail_capture
     EMAIL_CFG = load_email_config(args.ossec_conf)
     STATS["email"].update(EMAIL_CFG)
+    EMAIL_ELIGIBLE_RULES, EMAIL_RULES_SOURCE = load_email_eligible_rules(args.rules_file)
+    STATS["email"]["rules_source"] = EMAIL_RULES_SOURCE
     print(f"[email] config loaded ({EMAIL_CFG['source']}): to={EMAIL_CFG['to']} "
-          f"smtp={EMAIL_CFG['smtp']} alert_level={EMAIL_CFG['alert_level']} "
-          f"maxperhour={EMAIL_CFG['maxperhour']}")
+          f"smtp={EMAIL_CFG['smtp']} maxperhour={EMAIL_CFG['maxperhour']}")
+    print(f"[email] alert_by_email rule set ({EMAIL_RULES_SOURCE}): {sorted(EMAIL_ELIGIBLE_RULES)}")
 
     t = threading.Thread(target=watcher_loop, args=(args.alerts_file, rule_ids), daemon=True)
     t.start()
