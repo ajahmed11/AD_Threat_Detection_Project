@@ -15,8 +15,7 @@ Usage:
     pip3 install flask
     sudo python3 app.py --alerts-file /var/ossec/logs/alerts/alerts.json --port 5000
 
-Then open http://<wazuh-siem-ip>:5000 in a browser (e.g. from Kali, since
-it's on the same lab network).
+Then open http://<wazuh-siem-ip>:5000 in a browser.
 """
 
 import argparse
@@ -56,6 +55,7 @@ RULE_MAP = {
 # this, the attack-type dropdown treats "DCSync" and "ML anomaly (BiLSTM) ->
 # DCSync" as two unrelated values and a combined filter always returns zero,
 # even when the ML model genuinely caught the attack.
+
 ATTACK_TYPE_MAP = {
     100510: "AS-REP Roasting",
     100511: "Kerberoasting",
@@ -87,6 +87,7 @@ app = Flask(__name__)
 
 EVENTS = deque(maxlen=500)
 EVENTS_LOCK = threading.Lock()
+
 STATS = {
     "total": 0,
     "by_attack": {},
@@ -97,6 +98,7 @@ STATS = {
     "email": {"to": None, "smtp": None, "alert_level": 7, "maxperhour": 12,
                "source": "default", "sent_count": 0, "suppressed_count": 0},
 }
+
 START_TIME = datetime.now(timezone.utc)
 
 # Known thresholds, so the score-curve panel can draw the threshold line
@@ -110,10 +112,12 @@ MODEL_THRESHOLDS = {"lstm": 11.064, "bilstm": 9.728, "logbert": 11.021}
 SEVERITY_LEVEL_FALLBACK = {"critical": 12, "high": 10, "medium": 5, "low": 3}
 
 EMAIL_SEND_TIMES = deque()  # rolling window of real alert timestamps modeled as "sent"
+
 EMAIL_WINDOW_SECONDS = 3600
 
 
 def load_email_config(path: str):
+    
     """Read the manager's own <global> email settings out of its real
     ossec.conf. Falls back to Wazuh's documented defaults (alert_level 7)
     and this project's own previously-confirmed maxperhour (12) only when
@@ -122,34 +126,47 @@ def load_email_config(path: str):
         "to": None, "smtp": None, "from": None,
         "alert_level": 7, "maxperhour": 12, "source": "default",
     }
+    
     try:
         tree = ET.parse(path)
         root = tree.getroot()
+  
         for g in root.iter("global"):
             email_to = g.findtext("email_to")
             smtp = g.findtext("smtp_server")
             email_from = g.findtext("email_from")
             lvl = g.findtext("email_alert_level")
             mph = g.findtext("email_maxperhour")
+        
             if email_to:
                 cfg["to"] = email_to.strip()
+            
             if smtp:
                 cfg["smtp"] = smtp.strip()
+            
             if email_from:
                 cfg["from"] = email_from.strip()
+            
             if lvl:
+            
                 try:
                     cfg["alert_level"] = int(lvl.strip())
+                
                 except ValueError:
                     pass
+            
             if mph:
+            
                 try:
                     cfg["maxperhour"] = int(mph.strip())
+                
                 except ValueError:
                     pass
             cfg["source"] = "live"
+            
             break
     except (OSError, ET.ParseError):
+        
         pass
     return cfg
 
@@ -159,22 +176,30 @@ EMAIL_CFG = {"to": None, "smtp": None, "from": None, "alert_level": 7,
 
 
 def compute_email_status(rule_level: int, now):
+    
     """Mirror Wazuh's own email decision: rule.level >= email_alert_level,
     then throttled by the real email_maxperhour over a trailing hour. Pops
     expired timestamps from the real rolling window before deciding, so this
     reflects actual send/suppress outcomes, not a fabricated log line."""
+    
     if rule_level < EMAIL_CFG["alert_level"]:
+    
         return "below_threshold"
     cutoff = now - timedelta(seconds=EMAIL_WINDOW_SECONDS)
+    
     while EMAIL_SEND_TIMES and EMAIL_SEND_TIMES[0] < cutoff:
         EMAIL_SEND_TIMES.popleft()
+    
     if len(EMAIL_SEND_TIMES) < EMAIL_CFG["maxperhour"]:
         EMAIL_SEND_TIMES.append(now)
+    
         return "sent"
+    
     return "suppressed"
 
 
 def classify(rule_id: int):
+    
     return RULE_MAP.get(
         rule_id,
         {"attack": f"Unmapped rule {rule_id}", "severity": "medium", "ar": False, "icon": "??", "icon_color": "#76838f"},
@@ -182,8 +207,10 @@ def classify(rule_id: int):
 
 
 def tail_file(path: str):
+    
     """Follow a growing JSON-lines file, like `tail -f`, surviving log rotation."""
     while not os.path.exists(path):
+        
         print(f"[watcher] waiting for {path} to exist...")
         time.sleep(2)
 
@@ -193,13 +220,18 @@ def tail_file(path: str):
 
     while True:
         line = f.readline()
+        
         if not line:
+        
             try:
+            
                 if os.stat(path).st_ino != inode:
                     f.close()
                     f = open(path, "r")
                     inode = os.fstat(f.fileno()).st_ino
+                    
                     continue
+                    
             except FileNotFoundError:
                 pass
             time.sleep(0.5)
@@ -208,6 +240,7 @@ def tail_file(path: str):
 
 
 def _to_float(v):
+    
     try:
         return float(v)
     except (TypeError, ValueError):
@@ -215,16 +248,21 @@ def _to_float(v):
 
 
 def _clean_ip(v):
+    
     """Strip the ::ffff: IPv4-mapped-IPv6 prefix Windows event logs often use."""
     v = _clean_str(v)
+    
     if v is None:
         return None
+    
     if v.startswith("::ffff:"):
         v = v[len("::ffff:"):]
+    
     return v
 
 
 def _clean_str(v):
+    
     """Treat a missing value as missing, whatever shape it arrives in.
 
     adserve writes real JSON (None where a field genuinely wasn't captured
@@ -241,29 +279,37 @@ def _clean_str(v):
     if v is None:
         return None
     s = str(v).strip()
+    
     if s == "" or s.lower() in ("null", "none", "nan", "undefined"):
         return None
+    
     return s
 
 
 def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
+    
     """Parse one alerts.json line and, if it matches a tracked rule id, turn
     it into a dashboard event. Shared by live tailing and startup replay so
     both paths build the exact same event shape. Returns True if an event
     was recorded, False if the line was skipped (bad JSON / untracked rule).
     """
     line = line.strip()
+    
     if not line:
         return False
+    
     try:
         alert = json.loads(line)
+    
     except json.JSONDecodeError:
         return False
 
     rule = alert.get("rule", {})
     rule_id = rule.get("id")
+    
     try:
         rule_id = int(rule_id)
+    
     except (TypeError, ValueError):
         return False
 
@@ -281,6 +327,7 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
     # data, so distinguish them here instead of trusting the static
     # RULE_MAP label (which can only describe one rule id generically).
     ml_model = data.get("ml_model")
+    
     if rule_id == 100600 and ml_model:
         badge = MODEL_BADGES.get(ml_model, {"icon": "ML", "icon_color": "#6c40c4"})
         info["attack"] = f"ML anomaly ({ml_model.upper()})"
@@ -304,6 +351,7 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
     # (captured from the event that anchored the anomalous window) lives
     # under data.ml_src_ip instead. Without this fallback, every ML row
     # showed a blank/"-" Source IP even when the underlying event had one.
+    
     source_ip = _clean_ip(_clean_str(eventdata.get("ipAddress")) or _clean_str(data.get("ml_src_ip")))
 
     try:
@@ -316,8 +364,10 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
     # history and pollute the real rolling rate-limit window used for new
     # alerts. Mark them "replayed" instead; only live-tailed alerts get a
     # real email_status.
+    
     if replay:
         email_status = "replayed"
+    
     else:
         alert_dt = datetime.now(timezone.utc)
         email_status = compute_email_status(rule_level, alert_dt)
@@ -326,6 +376,7 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
     # bloat the feed) so the dashboard can show exactly what Wazuh/adserve
     # actually wrote, not just this script's summary of it.
     raw_json = json.dumps(alert, indent=2, default=str)
+    
     if len(raw_json) > 4000:
         raw_json = raw_json[:4000] + "\n... [truncated]"
 
@@ -355,27 +406,35 @@ def process_alert_line(line: str, rule_ids: set, replay: bool = False) -> bool:
         "raw": raw_json,
     }
 
+    
     with EVENTS_LOCK:
+    
         EVENTS.appendleft(event)
         STATS["total"] += 1
         STATS["by_attack"][event["attack_type"]] = STATS["by_attack"].get(event["attack_type"], 0) + 1
         STATS["by_severity"][info["severity"]] = STATS["by_severity"].get(info["severity"], 0) + 1
         STATS["by_source"][source] = STATS["by_source"].get(source, 0) + 1
+        
         if info["ar"]:
             STATS["ar_count"] += 1
         STATS["by_user"][target_user] = STATS["by_user"].get(target_user, 0) + 1
+        
         if email_status == "sent":
             STATS["email"]["sent_count"] += 1
+        
         elif email_status == "suppressed":
             STATS["email"]["suppressed_count"] += 1
 
     ATTRIBUTOR.on_event(event, alert, rule_id)
+   
     if not replay:
         print(f"[ALERT] {event['attack']} | rule {rule_id} | user={target_user} | agent={agent.get('name')}")
+    
     return True
 
 
 def replay_recent(alerts_file: str, rule_ids: set, max_lines: int = 2000):
+    
     """Backfill the dashboard with recent matching alerts already sitting in
     alerts.json before we start tailing new ones, so a service restart shows
     the real recent picture instead of a misleading all-zero Overview until
@@ -390,38 +449,50 @@ def replay_recent(alerts_file: str, rule_ids: set, max_lines: int = 2000):
     """
     if not os.path.exists(alerts_file):
         return
+    
     try:
+    
         with open(alerts_file, "r") as f:
             tail_lines = deque(f, maxlen=max_lines)
     except OSError as e:
+        
         print(f"[watcher] could not read {alerts_file} for startup replay: {e}")
         return
 
     replayed = 0
+    
     for line in tail_lines:
+        
         if process_alert_line(line, rule_ids, replay=True):
             replayed += 1
+            
     if replayed:
+        
         print(f"[watcher] replayed {replayed} recent alert(s) from {alerts_file} on startup")
+        
     else:
         print(f"[watcher] no recent matching alerts found in {alerts_file} to replay")
 
 
 def watcher_loop(alerts_file: str, rule_ids: set):
+    
     print(f"[watcher] tailing {alerts_file} for rule IDs: {sorted(rule_ids)}")
     replay_recent(alerts_file, rule_ids)
+    
     for line in tail_file(alerts_file):
         process_alert_line(line, rule_ids, replay=False)
 
 
 @app.route("/api/alerts")
 def api_alerts():
+    
     with EVENTS_LOCK:
         STATS["email"]["to"] = EMAIL_CFG["to"]
         STATS["email"]["smtp"] = EMAIL_CFG["smtp"]
         STATS["email"]["alert_level"] = EMAIL_CFG["alert_level"]
         STATS["email"]["maxperhour"] = EMAIL_CFG["maxperhour"]
         STATS["email"]["source"] = EMAIL_CFG["source"]
+    
         return jsonify({
             "events": list(EVENTS),
             "stats": STATS,
@@ -433,6 +504,7 @@ def api_alerts():
 
 @app.route("/")
 def index():
+    
     return render_template_string(DASHBOARD_HTML)
 
 
@@ -1880,12 +1952,16 @@ def main():
     args = parser.parse_args()
 
     rule_ids = DEFAULT_RULE_IDS
+    
     if args.rule_ids:
+    
         rule_ids = {int(r.strip()) for r in args.rule_ids.split(",") if r.strip()}
 
     global EMAIL_CFG
+    
     EMAIL_CFG = load_email_config(args.ossec_conf)
     STATS["email"].update(EMAIL_CFG)
+    
     print(f"[email] config loaded ({EMAIL_CFG['source']}): to={EMAIL_CFG['to']} "
           f"smtp={EMAIL_CFG['smtp']} alert_level={EMAIL_CFG['alert_level']} "
           f"maxperhour={EMAIL_CFG['maxperhour']}")
