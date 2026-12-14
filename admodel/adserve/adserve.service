@@ -1,0 +1,15 @@
+[Unit]
+Description=AD ML anomaly detector (adserve)
+After=wazuh-manager.service
+
+[Service]
+User=root
+WorkingDirectory=/opt/adserve
+Environment=ADSERVE_THREADS=2
+# Environment=ADSERVE_MODEL_SHA256=<hash printed by make_bundle.py>
+ExecStart=/opt/adserve/venv/bin/python -m adserve.service --bundle-dir /opt/adserve/serve_bundle_logbert --follow /var/ossec/logs/archives/archives.json --out /var/ossec/logs/ml/anomalies.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

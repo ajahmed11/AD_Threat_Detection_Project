@@ -1,0 +1,38 @@
+{
+  "lstm": {
+    "cpu_percent_mean": 792.99,
+    "cpu_percent_peak": 885.4,
+    "cpu_percent_mean_of_system": 49.56,
+    "memory_mb_baseline": 317.2,
+    "memory_mb_mean": 410.3,
+    "memory_mb_peak": 436.8,
+    "memory_mb_delta_peak": 119.6,
+    "windows_scored": 18624,
+    "duration_s": 10.0,
+    "cpu_count_logical": 16
+  },
+  "bilstm": {
+    "cpu_percent_mean": 798.28,
+    "cpu_percent_peak": 873.6,
+    "cpu_percent_mean_of_system": 49.89,
+    "memory_mb_baseline": 321.6,
+    "memory_mb_mean": 484.3,
+    "memory_mb_peak": 508.9,
+    "memory_mb_delta_peak": 187.3,
+    "windows_scored": 7296,
+    "duration_s": 10.0,
+    "cpu_count_logical": 16
+  },
+  "logbert": {
+    "cpu_percent_mean": 797.73,
+    "cpu_percent_peak": 886.2,
+    "cpu_percent_mean_of_system": 49.86,
+    "memory_mb_baseline": 318.2,
+    "memory_mb_mean": 447.4,
+    "memory_mb_peak": 460.5,
+    "memory_mb_delta_peak": 142.3,
+    "windows_scored": 16512,
+    "duration_s": 10.0,
+    "cpu_count_logical": 16
+  }
+}

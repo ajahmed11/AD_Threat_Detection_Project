@@ -1,0 +1,80 @@
+{
+  "lstm": {
+    "f1": {
+      "mean": 0.2051,
+      "std": 0.0
+    },
+    "precision": {
+      "mean": 0.1538,
+      "std": 0.0
+    },
+    "recall": {
+      "mean": 0.3077,
+      "std": 0.0
+    },
+    "fpr": {
+      "mean": 0.1229,
+      "std": 0.0
+    },
+    "roc_auc": {
+      "mean": 0.6425,
+      "std": 0.0
+    },
+    "pr_auc": {
+      "mean": 0.1184,
+      "std": 0.0
+    },
+    "latency_single_ms": {
+      "mean": 5.948,
+      "std": 0.0
+    },
+    "latency_batched_ms": {
+      "mean": 2.695,
+      "std": 0.0
+    },
+    "per_attack_recall_last": {
+      "asrep": 0.2857,
+      "spray": 0.3333
+    },
+    "params": 250145
+  },
+  "logbert": {
+    "f1": {
+      "mean": 0.2353,
+      "std": 0.0
+    },
+    "precision": {
+      "mean": 0.1905,
+      "std": 0.0
+    },
+    "recall": {
+      "mean": 0.3077,
+      "std": 0.0
+    },
+    "fpr": {
+      "mean": 0.095,
+      "std": 0.0
+    },
+    "roc_auc": {
+      "mean": 0.6317,
+      "std": 0.0
+    },
+    "pr_auc": {
+      "mean": 0.1817,
+      "std": 0.0
+    },
+    "latency_single_ms": {
+      "mean": 7.079,
+      "std": 0.0
+    },
+    "latency_batched_ms": {
+      "mean": 2.949,
+      "std": 0.0
+    },
+    "per_attack_recall_last": {
+      "asrep": 0.2857,
+      "spray": 0.3333
+    },
+    "params": 112545
+  }
+}

@@ -1,0 +1,6 @@
+ts_epoch,detector,src_ip,target,detail
+1795381601.1053126,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795381601.1076617,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795381602.3822253,dcsync,192.168.100.22,192.168.100.10,DRSUAPI RPC bind from non-DC
+1795381631.0162542,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket
+1795381633.8584418,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket

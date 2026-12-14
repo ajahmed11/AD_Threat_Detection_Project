@@ -1,0 +1,33 @@
+{
+  "model": "bilstm",
+  "arch": "bilstm",
+  "threshold": 9.727882385253906,
+  "window_size": 20,
+  "mask_id": 96,
+  "vocab_size": 96,
+  "sha256_informational": "dfbb5f5eb0103ebde8cc8707ae581f1926bdf4349fa488e114e7cc2db6d31c6f",
+  "featurizer": {
+    "key_fields": [
+      "event_id",
+      "logon_type",
+      "ticket_enc",
+      "preauth",
+      "status_class"
+    ],
+    "field_paths": {
+      "event_id": "data.win.system.eventID",
+      "logon_type": "data.win.eventdata.logonType",
+      "ticket_enc": "data.win.eventdata.ticketEncryptionType",
+      "preauth": "data.win.eventdata.preAuthType",
+      "status": "data.win.eventdata.status"
+    },
+    "require_path": "data.win",
+    "host_field": "agent.name"
+  },
+  "val_metrics": {
+    "f1": 0.2128,
+    "precision": 0.1471,
+    "recall": 0.3846,
+    "fpr": 0.162
+  }
+}

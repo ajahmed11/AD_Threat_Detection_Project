@@ -1,0 +1,10 @@
+
+  /* ---------------- Security-slate content background (not white) ---------------- */
+  :root {
+    --bg: #e4eaf1;
+    --bg-elevated: #edf1f6;
+    --surface: #eef2f7;
+    --surface-2: #e0e7ef;
+    --border: #cbd5e1;
+    --border-strong: #aab8c7;
+  }

@@ -1,0 +1,13 @@
+{
+  "windows": 192,
+  "attack_windows": 13,
+  "precision": 0.0,
+  "recall": 0.0,
+  "f1": 0.0,
+  "fpr": 0.0,
+  "per_attack_recall": {
+    "asrep": 0.0,
+    "dcsync": 0.0,
+    "spray": 0.0
+  }
+}

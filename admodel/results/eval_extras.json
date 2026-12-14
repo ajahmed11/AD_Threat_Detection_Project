@@ -1,0 +1,291 @@
+{
+  "lstm": {
+    "threshold": 11.064264297485352,
+    "confusion": {
+      "tp": 4,
+      "fp": 22,
+      "fn": 9,
+      "tn": 157
+    },
+    "point": {
+      "precision": 0.154,
+      "recall": 0.308,
+      "f1": 0.205,
+      "fpr": 0.123
+    },
+    "roc_auc": 0.642,
+    "pr_auc": 0.118,
+    "ci95_bootstrap": {
+      "precision": [
+        0.034,
+        0.304
+      ],
+      "recall": [
+        0.071,
+        0.583
+      ],
+      "f1": [
+        0.057,
+        0.372
+      ],
+      "fpr": [
+        0.077,
+        0.172
+      ],
+      "roc_auc": [
+        0.481,
+        0.797
+      ],
+      "pr_auc": [
+        0.058,
+        0.251
+      ]
+    },
+    "per_attack": {
+      "asrep": {
+        "detected": 1,
+        "windows": 5,
+        "recall": 0.2,
+        "wilson95": [
+          0.036,
+          0.624
+        ]
+      },
+      "dcsync": {
+        "detected": 1,
+        "windows": 4,
+        "recall": 0.25,
+        "wilson95": [
+          0.046,
+          0.699
+        ]
+      },
+      "spray": {
+        "detected": 2,
+        "windows": 4,
+        "recall": 0.5,
+        "wilson95": [
+          0.15,
+          0.85
+        ]
+      }
+    }
+  },
+  "bilstm": {
+    "threshold": 9.727882385253906,
+    "confusion": {
+      "tp": 5,
+      "fp": 29,
+      "fn": 8,
+      "tn": 150
+    },
+    "point": {
+      "precision": 0.147,
+      "recall": 0.385,
+      "f1": 0.213,
+      "fpr": 0.162
+    },
+    "roc_auc": 0.609,
+    "pr_auc": 0.124,
+    "ci95_bootstrap": {
+      "precision": [
+        0.034,
+        0.275
+      ],
+      "recall": [
+        0.111,
+        0.667
+      ],
+      "f1": [
+        0.056,
+        0.37
+      ],
+      "fpr": [
+        0.108,
+        0.218
+      ],
+      "roc_auc": [
+        0.424,
+        0.783
+      ],
+      "pr_auc": [
+        0.054,
+        0.29
+      ]
+    },
+    "per_attack": {
+      "asrep": {
+        "detected": 1,
+        "windows": 5,
+        "recall": 0.2,
+        "wilson95": [
+          0.036,
+          0.624
+        ]
+      },
+      "dcsync": {
+        "detected": 2,
+        "windows": 4,
+        "recall": 0.5,
+        "wilson95": [
+          0.15,
+          0.85
+        ]
+      },
+      "spray": {
+        "detected": 2,
+        "windows": 4,
+        "recall": 0.5,
+        "wilson95": [
+          0.15,
+          0.85
+        ]
+      }
+    }
+  },
+  "logbert": {
+    "threshold": 11.021305,
+    "note": "Recalibrated 2026-12-03: original threshold (12.134) was picked on a score including a batch-normalised hypersphere term that is never computed at serve time (adserve/scorer.py drops it, since per-window batch normalisation is undefined for a batch of one live window). This threshold is picked on the exact live scoring function (max masked-token surprisal only) via the same pick_threshold() F1-optimal method, same N_BOOT=2000/seed=0 bootstrap, on the same val/test split as the original evaluation.",
+    "confusion": {
+      "tp": 5,
+      "fp": 16,
+      "fn": 8,
+      "tn": 163
+    },
+    "point": {
+      "precision": 0.238,
+      "recall": 0.385,
+      "f1": 0.294,
+      "fpr": 0.089
+    },
+    "roc_auc": 0.634,
+    "pr_auc": 0.225,
+    "ci95_bootstrap": {
+      "precision": [
+        0.055,
+        0.444
+      ],
+      "recall": [
+        0.1,
+        0.692
+      ],
+      "f1": [
+        0.08,
+        0.489
+      ],
+      "fpr": [
+        0.05,
+        0.133
+      ],
+      "roc_auc": [
+        0.455,
+        0.813
+      ],
+      "pr_auc": [
+        0.064,
+        0.466
+      ]
+    },
+    "per_attack": {
+      "asrep": {
+        "detected": 1,
+        "windows": 5,
+        "recall": 0.2,
+        "wilson95": [
+          0.036,
+          0.624
+        ]
+      },
+      "dcsync": {
+        "detected": 2,
+        "windows": 4,
+        "recall": 0.5,
+        "wilson95": [
+          0.15,
+          0.85
+        ]
+      },
+      "spray": {
+        "detected": 2,
+        "windows": 4,
+        "recall": 0.5,
+        "wilson95": [
+          0.15,
+          0.85
+        ]
+      }
+    }
+  },
+  "logbert_SUPERSEDED_offline_score_eval": {
+    "threshold": 12.134313583374023,
+    "confusion": {
+      "tp": 4,
+      "fp": 17,
+      "fn": 9,
+      "tn": 162
+    },
+    "point": {
+      "precision": 0.19,
+      "recall": 0.308,
+      "f1": 0.235,
+      "fpr": 0.095
+    },
+    "roc_auc": 0.632,
+    "pr_auc": 0.182,
+    "ci95_bootstrap": {
+      "precision": [
+        0.033,
+        0.368
+      ],
+      "recall": [
+        0.051,
+        0.571
+      ],
+      "f1": [
+        0.067,
+        0.419
+      ],
+      "fpr": [
+        0.056,
+        0.14
+      ],
+      "roc_auc": [
+        0.433,
+        0.804
+      ],
+      "pr_auc": [
+        0.061,
+        0.418
+      ]
+    },
+    "per_attack": {
+      "asrep": {
+        "detected": 1,
+        "windows": 5,
+        "recall": 0.2,
+        "wilson95": [
+          0.036,
+          0.624
+        ]
+      },
+      "dcsync": {
+        "detected": 1,
+        "windows": 4,
+        "recall": 0.25,
+        "wilson95": [
+          0.046,
+          0.699
+        ]
+      },
+      "spray": {
+        "detected": 2,
+        "windows": 4,
+        "recall": 0.5,
+        "wilson95": [
+          0.15,
+          0.85
+        ]
+      }
+    }
+  }
+}

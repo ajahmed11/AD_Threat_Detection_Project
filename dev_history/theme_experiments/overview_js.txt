@@ -1,0 +1,177 @@
+
+function ovLevelColor(sev) {
+  return { critical: "var(--critical)", high: "var(--high)", medium: "var(--medium)", low: "var(--low)" }[sev] || "var(--text-faint)";
+}
+
+const OV_ATTACK_PALETTE = ["#1868c2", "#c42b2f", "#1f9361", "#9b3fd4", "#c2690d", "#0b8f82", "#96730a", "#6c40c4"];
+
+function renderOverview(data) {
+  if (!data) return;
+  const stats = data.stats;
+  const events = data.events;
+
+  const total = stats.total || 0;
+  const threat = (stats.by_severity.critical || 0) + (stats.by_severity.high || 0);
+  const attackTypes = Object.keys(stats.by_attack || {}).length;
+  const mlCount = (stats.by_source && stats.by_source.ml) || 0;
+  const ruleCount = (stats.by_source && stats.by_source.rule) || 0;
+  const mlRate = total ? Math.round((mlCount / total) * 100) : 0;
+
+  document.getElementById("ovTotal").textContent = total;
+  document.getElementById("ovThreat").textContent = threat;
+  document.getElementById("ovAttacks").textContent = attackTypes;
+  document.getElementById("ovMlRate").textContent = mlRate + "%";
+  document.getElementById("ovThreatCap").textContent = `critical + high, of ${total} total`;
+  document.getElementById("ovAttacksCap").textContent = `distinct attack types seen`;
+  document.getElementById("ovMlRateCap").textContent = `${mlCount} ML / ${ruleCount} rule-based`;
+
+  // Attack Types Distribution donut (reuses drawDonut/renderLegend, real stats.by_attack counts)
+  const attackEntries = Object.entries(stats.by_attack || {}).sort((a, b) => b[1] - a[1]);
+  const attackSeg = attackEntries.map(([label, value], i) => ({
+    label, value, color: OV_ATTACK_PALETTE[i % OV_ATTACK_PALETTE.length]
+  }));
+  drawDonut("donutOverviewAttack", attackSeg);
+  renderLegend("legendOverviewAttack", attackSeg);
+
+  // Recent Alerts (top 5, newest first - EVENTS deque already appendleft-ordered)
+  const recentBody = document.getElementById("ovRecentAlerts");
+  const top5 = events.slice(0, 5);
+  recentBody.innerHTML = top5.length ? top5.map(ev => {
+    const srcTag = `<span class="src-pill ${ev.source}">${ev.source === "ml" ? "ML" : "RULE"}</span>`;
+    return `<tr>
+      <td>${new Date(ev.received_at).toLocaleTimeString()}</td>
+      <td>${srcTag}</td>
+      <td>${ev.rule_id}</td>
+      <td>${ev.attack}</td>
+      <td><span class="ov-level-badge" style="background:${ovLevelColor(ev.severity)}22;color:${ovLevelColor(ev.severity)};">${ev.severity}</span></td>
+    </tr>`;
+  }).join("") : `<tr><td colspan="5" style="color:var(--text-faint);">No alerts yet.</td></tr>`;
+
+  drawOverviewTrend(events);
+  drawModelProfile(events);
+}
+
+function drawOverviewTrend(events) {
+  const canvas = document.getElementById("ovTrend");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width = canvas.clientWidth || 560;
+  const h = canvas.height = 170;
+  ctx.clearRect(0, 0, w, h);
+
+  const now = Date.now();
+  const buckets = 30;
+  const bucketMs = 5 * 60 * 1000 / (buckets / 2);
+  const ruleCounts = new Array(buckets).fill(0);
+  const mlCounts = new Array(buckets).fill(0);
+
+  for (const ev of events) {
+    const t = new Date(ev.received_at).getTime();
+    const diff = now - t;
+    const idx = buckets - 1 - Math.floor(diff / bucketMs);
+    if (idx >= 0 && idx < buckets) {
+      if (ev.source === "ml") mlCounts[idx]++; else ruleCounts[idx]++;
+    }
+  }
+
+  const maxC = Math.max(1, ...ruleCounts, ...mlCounts);
+  const padT = 10, padB = 8;
+  const stepX = w / (buckets - 1);
+  const toY = v => h - padB - (v / maxC) * (h - padT - padB);
+
+  ctx.strokeStyle = "rgba(20,28,39,0.06)";
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= 3; g++) {
+    const y = padT + ((h - padT - padB) / 3) * g;
+    ctx.beginPath();
+    ctx.moveTo(0, y); ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  function strokeSeries(counts, color) {
+    const pts = counts.map((c, i) => ({ x: i * stepX, y: toY(c) }));
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      if (i === 0) { ctx.moveTo(p.x, p.y); return; }
+      const midX = (pts[i - 1].x + p.x) / 2, midY = (pts[i - 1].y + p.y) / 2;
+      ctx.quadraticCurveTo(pts[i - 1].x, pts[i - 1].y, midX, midY);
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    const last = pts[pts.length - 1];
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  strokeSeries(ruleCounts, "#0b8f82");
+  strokeSeries(mlCounts, "#6c40c4");
+}
+
+function drawModelProfile(events) {
+  const canvas = document.getElementById("ovModelProfile");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width = canvas.clientWidth || 400;
+  const h = canvas.height = 170;
+  ctx.clearRect(0, 0, w, h);
+
+  const models = Object.keys(MODEL_NAMES);
+  const perModel = {};
+  let totalMl = 0;
+  for (const m of models) {
+    const matches = events.filter(e => e.ml_model === m && e.ml_score != null);
+    const n = matches.length;
+    totalMl += n;
+    const last = n ? matches[0].ml_score : null;
+    const thr = (matches[0] && matches[0].ml_threshold != null) ? matches[0].ml_threshold : MODEL_THRESHOLDS[m];
+    const marginPct = (last != null && thr) ? ((last - thr) / thr) * 100 : 0;
+    perModel[m] = { n, marginPct };
+  }
+
+  // Two real, directly comparable metrics per model, both expressed as
+  // percentages so they share one axis: this model's share of this
+  // session's ML detections, and its last score's margin vs its own
+  // threshold (can be negative = currently under threshold).
+  const shareVals = models.map(m => totalMl ? (perModel[m].n / totalMl) * 100 : 0);
+  const marginVals = models.map(m => perModel[m].marginPct);
+  const maxAbs = Math.max(20, ...shareVals.map(Math.abs), ...marginVals.map(Math.abs));
+
+  const padT = 10, padB = 24, padL = 4, padR = 4;
+  const zeroY = padT + (h - padT - padB) / 2;
+  const scaleY = (h - padT - padB) / 2 / maxAbs;
+
+  ctx.strokeStyle = "rgba(20,28,39,0.12)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, zeroY); ctx.lineTo(w - padR, zeroY);
+  ctx.stroke();
+
+  const groupW = (w - padL - padR) / models.length;
+  const barW = Math.min(26, groupW * 0.22);
+
+  models.forEach((m, i) => {
+    const groupCx = padL + groupW * (i + 0.5);
+    const shareH = shareVals[i] * scaleY;
+    const marginH = marginVals[i] * scaleY;
+
+    ctx.fillStyle = "#1868c2";
+    ctx.fillRect(groupCx - barW - 2, zeroY - Math.max(0, shareH), barW, Math.abs(shareH) || 1);
+
+    ctx.fillStyle = marginVals[i] >= 0 ? "#c42b2f" : "#1f9361";
+    if (marginVals[i] >= 0) {
+      ctx.fillRect(groupCx + 2, zeroY - marginH, barW, marginH);
+    } else {
+      ctx.fillRect(groupCx + 2, zeroY, barW, -marginH);
+    }
+
+    ctx.fillStyle = "#4d5b6b";
+    ctx.font = "11px var(--sans)";
+    ctx.textAlign = "center";
+    ctx.fillText(MODEL_NAMES[m], groupCx, h - 8);
+  });
+  ctx.textAlign = "left";
+}

@@ -1,0 +1,17 @@
+ts_epoch,detector,src_ip,target,detail
+1795384545.1967857,spray,192.168.100.50,192.168.100.10,5 distinct accounts in 60s
+1795384546.7455783,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384546.748138,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384567.2180934,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket
+1795384609.1170688,spray,192.168.100.50,192.168.100.10,11 distinct accounts in 60s
+1795384629.5807614,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384629.5834374,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384650.2689376,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket
+1795384671.270216,spray,192.168.100.50,192.168.100.10,5 distinct accounts in 60s
+1795384712.5853775,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384712.5880568,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384733.0587077,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket
+1795384754.0758722,spray,192.168.100.50,192.168.100.10,5 distinct accounts in 60s
+1795384979.305321,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384979.3080637,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795385033.0540516,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket

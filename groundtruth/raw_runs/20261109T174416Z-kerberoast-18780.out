@@ -1,0 +1,10 @@
+Impacket v0.14.0.dev0 - Copyright Fortra, LLC and its affiliated companies 
+
+ServicePrincipalName                     Name     MemberOf  PasswordLastSet  LastLogon  Delegation 
+---------------------------------------  -------  --------  ---------------  ---------  ----------
+MSSQLSvc/sql01.projectlab.aj.local:1433  svc_sql            <never>          <never>               
+
+
+
+[-] CCache file is not found. Skipping...
+[-] Kerberos SessionError: KRB_AP_ERR_SKEW(Clock skew too great)

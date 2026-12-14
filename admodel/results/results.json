@@ -1,0 +1,122 @@
+{
+  "lstm": {
+    "f1": {
+      "mean": 0.2279,
+      "std": 0.0183
+    },
+    "precision": {
+      "mean": 0.1736,
+      "std": 0.0141
+    },
+    "recall": {
+      "mean": 0.3333,
+      "std": 0.0363
+    },
+    "fpr": {
+      "mean": 0.1155,
+      "std": 0.0105
+    },
+    "roc_auc": {
+      "mean": 0.6511,
+      "std": 0.0076
+    },
+    "pr_auc": {
+      "mean": 0.1829,
+      "std": 0.0591
+    },
+    "latency_single_ms": {
+      "mean": 1.6937,
+      "std": 0.0585
+    },
+    "latency_batched_ms": {
+      "mean": 0.7567,
+      "std": 0.0461
+    },
+    "per_attack_recall_last": {
+      "asrep": 0.2,
+      "spray": 0.5,
+      "dcsync": 0.25
+    },
+    "params": 250145
+  },
+  "bilstm": {
+    "f1": {
+      "mean": 0.2085,
+      "std": 0.006
+    },
+    "precision": {
+      "mean": 0.1431,
+      "std": 0.0057
+    },
+    "recall": {
+      "mean": 0.3846,
+      "std": 0.0
+    },
+    "fpr": {
+      "mean": 0.1676,
+      "std": 0.0079
+    },
+    "roc_auc": {
+      "mean": 0.6253,
+      "std": 0.0128
+    },
+    "pr_auc": {
+      "mean": 0.1347,
+      "std": 0.0125
+    },
+    "latency_single_ms": {
+      "mean": 5.592,
+      "std": 3.3286
+    },
+    "latency_batched_ms": {
+      "mean": 3.2023,
+      "std": 2.0887
+    },
+    "per_attack_recall_last": {
+      "asrep": 0.2,
+      "spray": 0.5,
+      "dcsync": 0.5
+    },
+    "params": 625057
+  },
+  "logbert": {
+    "f1": {
+      "mean": 0.2671,
+      "std": 0.0468
+    },
+    "precision": {
+      "mean": 0.2171,
+      "std": 0.0553
+    },
+    "recall": {
+      "mean": 0.359,
+      "std": 0.0363
+    },
+    "fpr": {
+      "mean": 0.1006,
+      "std": 0.0299
+    },
+    "roc_auc": {
+      "mean": 0.6369,
+      "std": 0.0193
+    },
+    "pr_auc": {
+      "mean": 0.2172,
+      "std": 0.0993
+    },
+    "latency_single_ms": {
+      "mean": 3.469,
+      "std": 2.0358
+    },
+    "latency_batched_ms": {
+      "mean": 1.229,
+      "std": 0.7418
+    },
+    "per_attack_recall_last": {
+      "asrep": 0.2,
+      "spray": 0.5,
+      "dcsync": 0.5
+    },
+    "params": 112545
+  }
+}

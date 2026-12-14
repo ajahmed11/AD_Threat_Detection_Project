@@ -1,0 +1,62 @@
+{
+  "vocab_size": 96,
+  "splits": {
+    "train": {
+      "windows": 1058,
+      "attack_windows": 61,
+      "benign_windows": 997,
+      "events": 11080,
+      "by_attack": {
+        "benign": 997,
+        "spray": 26,
+        "asrep": 19,
+        "kerberoast": 12,
+        "dcsync": 4
+      }
+    },
+    "val": {
+      "windows": 227,
+      "attack_windows": 23,
+      "benign_windows": 204,
+      "events": 2345,
+      "by_attack": {
+        "benign": 204,
+        "asrep": 9,
+        "dcsync": 7,
+        "spray": 4,
+        "kerberoast": 3
+      }
+    },
+    "test": {
+      "windows": 192,
+      "attack_windows": 13,
+      "benign_windows": 179,
+      "events": 2379,
+      "by_attack": {
+        "benign": 179,
+        "asrep": 7,
+        "spray": 6
+      }
+    }
+  },
+  "runs_per_split": {
+    "test": {
+      "asrep": 4,
+      "dcsync": 4,
+      "kerberoast": 2,
+      "spray": 2
+    },
+    "train": {
+      "asrep": 16,
+      "dcsync": 16,
+      "kerberoast": 9,
+      "spray": 12
+    },
+    "val": {
+      "asrep": 4,
+      "dcsync": 4,
+      "kerberoast": 2,
+      "spray": 2
+    }
+  }
+}

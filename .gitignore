@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.7z
+*.zip
+# uncompressed telemetry: keep the .gz copies only
+data/telemetry/**/*.json
+# build output
+attack_tooling/**/bin/
+attack_tooling/**/obj/
+attack_tooling/**/.vs/

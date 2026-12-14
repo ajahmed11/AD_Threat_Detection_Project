@@ -1,0 +1,14 @@
+# Dashboard / detection scripts
+flask
+pandas
+scapy
+
+# ML pipeline (adpipe)
+numpy
+pandas
+scikit-learn
+matplotlib
+
+# ML models (admodel) - install torch separately per README (CUDA build varies by GPU)
+# PyTorch has no wheels for Python 3.14: use a dedicated Python 3.11/3.12 venv.
+# pip install torch --index-url https://download.pytorch.org/whl/cu121

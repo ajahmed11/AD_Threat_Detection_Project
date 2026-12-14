@@ -1,0 +1,66 @@
+{
+  "lstm": {
+    "f1": {
+      "mean": 0.2422,
+      "std": 0.0143
+    },
+    "precision": {
+      "mean": 0.1545,
+      "std": 0.011
+    },
+    "recall": {
+      "mean": 0.5641,
+      "std": 0.0363
+    },
+    "fpr": {
+      "mean": 0.2253,
+      "std": 0.0211
+    },
+    "roc_auc": {
+      "mean": 0.7142,
+      "std": 0.0188
+    },
+    "pr_auc": {
+      "mean": 0.1797,
+      "std": 0.0303
+    },
+    "per_attack_recall_last": {
+      "asrep": 0.2,
+      "dcsync": 1.0,
+      "spray": 0.5
+    },
+    "params": 237761
+  },
+  "bilstm": {
+    "f1": {
+      "mean": 0.2426,
+      "std": 0.006
+    },
+    "precision": {
+      "mean": 0.1531,
+      "std": 0.0072
+    },
+    "recall": {
+      "mean": 0.5898,
+      "std": 0.0363
+    },
+    "fpr": {
+      "mean": 0.2384,
+      "std": 0.0267
+    },
+    "roc_auc": {
+      "mean": 0.7218,
+      "std": 0.0118
+    },
+    "pr_auc": {
+      "mean": 0.2259,
+      "std": 0.0321
+    },
+    "per_attack_recall_last": {
+      "asrep": 0.2,
+      "dcsync": 1.0,
+      "spray": 0.75
+    },
+    "params": 600385
+  }
+}

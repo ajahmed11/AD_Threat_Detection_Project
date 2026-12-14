@@ -1,0 +1,18 @@
+<!-- Append to /var/ossec/etc/rules/local_rules.xml -->
+<group name="ml,anomaly,ad,">
+  <rule id="100600" level="10">
+    <decoded_as>json</decoded_as>
+    <field name="ml_detector">adserve</field>
+    <description>ML anomaly ($(ml_model)): unusual AD event sequence on $(ml_host) (score $(ml_score) >= $(ml_threshold)), key $(ml_top_key)</description>
+    <mitre><id>T1558</id></mitre>
+  </rule>
+</group>
+<!-- Deliberately NOT wired to Active Response: model FPR is ~10%, so ML alerts are advisory
+     and corroborate rules 100510/100512/100514 rather than trigger account disablement. -->
+
+<!-- Append inside <ossec_config> in /var/ossec/etc/ossec.conf:
+<localfile>
+  <log_format>json</log_format>
+  <location>/var/ossec/logs/ml/anomalies.json</location>
+</localfile>
+-->

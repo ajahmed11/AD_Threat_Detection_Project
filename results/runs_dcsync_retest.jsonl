@@ -1,0 +1,5 @@
+{"run_id":"20261123T183609Z-dcsync-9654","attack":"dcsync","tool":"impacket","src":"192.168.100.50","account":"adm.rthapa","start":"2026-11-23T18:36:09.147Z","end":"2026-11-23T18:36:09.462Z","note":"retest"}
+{"run_id":"20261123T183724Z-dcsync-28132","attack":"dcsync","tool":"impacket","src":"192.168.100.50","account":"adm.rthapa","start":"2026-11-23T18:37:24.873Z","end":"2026-11-23T18:37:25.183Z","note":"retest"}
+{"run_id":"20261123T183840Z-dcsync-10850","attack":"dcsync","tool":"impacket","src":"192.168.100.50","account":"adm.rthapa","start":"2026-11-23T18:38:40.607Z","end":"2026-11-23T18:38:40.916Z","note":"retest"}
+{"run_id":"20261123T183956Z-dcsync-14406","attack":"dcsync","tool":"impacket","src":"192.168.100.50","account":"adm.rthapa","start":"2026-11-23T18:39:56.333Z","end":"2026-11-23T18:39:56.651Z","note":"retest"}
+{"run_id":"20261123T184112Z-dcsync-13758","attack":"dcsync","tool":"impacket","src":"192.168.100.50","account":"adm.rthapa","start":"2026-11-23T18:41:12.065Z","end":"2026-11-23T18:41:12.369Z","note":"retest"}

@@ -1,0 +1,5 @@
+ts_epoch,detector,src_ip,target,detail
+1795384000.2824395,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384000.2849047,asrep_roast,192.168.100.50,maya,AS-REP without pre-auth
+1795384029.878358,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket
+1795384030.7602804,kerberoast,192.168.100.50,PROJECTLAB.AJ.LOCAL\\svc_sql,RC4 service ticket

@@ -1,0 +1,10 @@
+SMB                      192.168.100.10  445    DC01             [*] Windows Server 2022 Build 20348 x64 (name:DC01) (domain:projectlab.aj.local) (signing:True) (SMBv1:None) (Null Auth:True)
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\ram:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\hari:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\john:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\martin:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\jimmy:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\mullen:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\gopal:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\maya:Winter2026! STATUS_LOGON_FAILURE 
+SMB                      192.168.100.10  445    DC01             [-] projectlab.aj.local\daya:Winter2026! STATUS_LOGON_FAILURE 

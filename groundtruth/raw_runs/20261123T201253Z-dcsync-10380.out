@@ -1,0 +1,10 @@
+Impacket v0.14.0.dev0 - Copyright Fortra, LLC and its affiliated companies 
+
+[*] Dumping Domain Credentials (domain\uid:rid:lmhash:nthash)
+[*] Using the DRSUAPI method to get NTDS.DIT secrets
+projectlab.aj.local\daya:1113:aad3b435b51404eeaad3b435b51404ee:c87a64622a487061ab81e51cc711a34b:::
+[*] Kerberos keys grabbed
+projectlab.aj.local\daya:aes256-cts-hmac-sha1-96:316a8cec3aa84af54fd3688def4e6723adb26187fa240863995b685335dafd78
+projectlab.aj.local\daya:aes128-cts-hmac-sha1-96:9e42716ad1275694934f46223af60a92
+projectlab.aj.local\daya:des-cbc-md5:52dc1ab3ab7f5752
+[*] Cleaning up... 

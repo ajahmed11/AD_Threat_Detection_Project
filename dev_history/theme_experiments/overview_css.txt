@@ -1,0 +1,47 @@
+
+  /* ---------------- Overview tab ---------------- */
+  .ov-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .ov-kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    padding: 16px 18px;
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+  }
+  .ov-kpi-icon {
+    width: 38px; height: 38px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .ov-kpi-icon svg { width: 19px; height: 19px; }
+  .ov-kpi-body .label { font-size: 11.5px; color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+  .ov-kpi-body .value { font-size: 25px; font-weight: 700; color: var(--text); margin-top: 2px; line-height: 1.1; }
+  .ov-kpi-body .caption { font-size: 11.5px; color: var(--text-faint); margin-top: 3px; font-family: var(--mono); }
+
+  .ov-grid, .ov-grid-2 {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  .ov-trend-legend { display:flex; gap:16px; font-size:12px; color:var(--text-dim); margin-top: 8px; }
+  .ov-trend-legend span { display:flex; align-items:center; gap:6px; }
+  .ov-trend-legend .sw { width:10px; height:10px; border-radius: 3px; display:inline-block; }
+
+  .ov-mini-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .ov-mini-table th { text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-faint); font-weight:600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .ov-mini-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); color: var(--text-dim); vertical-align: middle; }
+  .ov-mini-table tr:last-child td { border-bottom: none; }
+  .ov-level-badge { display:inline-block; padding: 2px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
+
+  .ov-bar-legend { display:flex; gap:14px; font-size:11.5px; color:var(--text-dim); margin-top:8px; flex-wrap:wrap; }
+  .ov-bar-legend span { display:flex; align-items:center; gap:5px; }
+  .ov-bar-legend .sw { width:9px; height:9px; border-radius:2px; display:inline-block; }

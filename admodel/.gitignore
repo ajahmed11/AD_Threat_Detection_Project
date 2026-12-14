@@ -1,0 +1,4 @@
+syn/
+results/
+__pycache__/
+*.pyc

@@ -1,0 +1,33 @@
+{
+  "model": "lstm",
+  "arch": "lstm",
+  "threshold": 11.064264297485352,
+  "window_size": 20,
+  "mask_id": 96,
+  "vocab_size": 96,
+  "sha256_informational": "985019703058cc61bba43222154b5cd284e1a17e23e3945be941e5bee130c209",
+  "featurizer": {
+    "key_fields": [
+      "event_id",
+      "logon_type",
+      "ticket_enc",
+      "preauth",
+      "status_class"
+    ],
+    "field_paths": {
+      "event_id": "data.win.system.eventID",
+      "logon_type": "data.win.eventdata.logonType",
+      "ticket_enc": "data.win.eventdata.ticketEncryptionType",
+      "preauth": "data.win.eventdata.preAuthType",
+      "status": "data.win.eventdata.status"
+    },
+    "require_path": "data.win",
+    "host_field": "agent.name"
+  },
+  "val_metrics": {
+    "f1": 0.2051,
+    "precision": 0.1538,
+    "recall": 0.3077,
+    "fpr": 0.1229
+  }
+}
